@@ -145,6 +145,7 @@ export interface StaffUser {
   role: StaffRole;
   token?: string;
   rememberDevice?: boolean;
+  isDemoBypass?: boolean;
 }
 
 export interface RestaurantTable {

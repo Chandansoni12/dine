@@ -867,8 +867,8 @@ function buildValidatedMenuItem(raw: any, indexOffset = 0): MenuItem | null {
     typeof raw.pricePaise === 'number'
       ? Math.round(raw.pricePaise)
       : typeof raw.priceRupees === 'number'
-      ? Math.round(raw.priceRupees * 100)
-      : 0;
+        ? Math.round(raw.priceRupees * 100)
+        : 0;
 
   if (name.length < 2 || !Number.isFinite(pricePaise) || pricePaise < 100 || pricePaise > 5_000_000) {
     return null;
@@ -1090,14 +1090,14 @@ const geminiApiKey = process.env.GEMINI_API_KEY || '';
 const groqApiKey = process.env.GROQ_API_KEY || '';
 const ai = geminiApiKey
   ? new GoogleGenAI({
-      apiKey: geminiApiKey,
-      httpOptions: {
-        timeout: 12000,
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
+    apiKey: geminiApiKey,
+    httpOptions: {
+      timeout: 12000,
+      headers: {
+        'User-Agent': 'aistudio-build',
       },
-    })
+    },
+  })
   : null;
 
 async function callGeminiWithFallback(
@@ -1143,13 +1143,13 @@ async function callGroqChat(
 
   const candidateModels = hasImage
     ? [
-        process.env.GROQ_VISION_MODEL || 'qwen/qwen3.8-27b',
-        'meta-llama/llama-4-scout-17b-16e-instruct',
-      ]
+      process.env.GROQ_VISION_MODEL || 'qwen/qwen3.8-27b',
+      'meta-llama/llama-4-scout-17b-16e-instruct',
+    ]
     : [
-        process.env.GROQ_TEXT_MODEL || 'llama-3.3-70b-versatile',
-        'qwen/qwen3.8-27b',
-      ];
+      process.env.GROQ_TEXT_MODEL || 'llama-3.3-70b-versatile',
+      'qwen/qwen3.8-27b',
+    ];
 
   for (const model of candidateModels) {
     try {
@@ -1320,9 +1320,9 @@ Each object must have:
     try {
       const userContent: any = hasImage
         ? [
-            { type: 'text', text: extractionInstruction },
-            { type: 'image_url', image_url: { url: imageDataUrl } },
-          ]
+          { type: 'text', text: extractionInstruction },
+          { type: 'image_url', image_url: { url: imageDataUrl } },
+        ]
         : extractionInstruction;
 
       const groqRaw = await callGroqChat(

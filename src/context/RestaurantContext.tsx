@@ -94,6 +94,7 @@ interface RestaurantContextType {
     preferredRole?: StaffRole,
     rememberDevice?: boolean
   ) => Promise<{ success: boolean; message: string }>;
+  enterDemoStaffMode: (role: StaffRole, rememberDevice?: boolean) => void;
   switchStaffRole: (role: StaffRole) => void;
   exitStaffToGuestView: () => void;
   logoutStaff: () => Promise<void>;
@@ -252,14 +253,15 @@ export const RestaurantProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   }, [activeStaff?.token, deviceId, currentTable]);
 
-  // Validate remembered staff token on mount
+  // Validate remembered staff token on mount (skip server check for local demo bypass tokens)
   useEffect(() => {
     if (!activeStaff?.token) return;
+    if (activeStaff.isDemoBypass || activeStaff.token.startsWith('demo_local_')) return;
     fetch('/api/auth/staff-verify', {
       headers: { 'x-staff-token': activeStaff.token },
     })
       .then(res => {
-        if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
           setActiveStaff(null);
           setIsStaffPortalOpen(false);
           localStorage.removeItem(STORAGE_KEYS.STAFF);
@@ -494,7 +496,7 @@ export const RestaurantProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     localStorage.removeItem(STORAGE_KEYS.CUSTOMER);
   };
 
-  // Staff Auth (Server-Verified Only)
+  // Staff Auth (Server-Verified, with explicit Demo Bypass option for static previews)
   const loginStaffWithPin = async (
     pin: string,
     preferredRole?: StaffRole,
@@ -506,9 +508,18 @@ export const RestaurantProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pin, preferredRole, rememberDevice }),
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: any = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        return {
+          success: false,
+          message: 'Auth server unavailable on this host. Use Demo Mode below to explore.',
+        };
+      }
       if (res.ok && data.user) {
-        setActiveStaff({ ...data.user, rememberDevice });
+        setActiveStaff({ ...data.user, rememberDevice, isDemoBypass: false });
         return {
           success: true,
           message: `Signed in as ${data.user.name}`,
@@ -516,7 +527,90 @@ export const RestaurantProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
       return { success: false, message: data.message || 'Incorrect PIN or passcode.' };
     } catch {
-      return { success: false, message: 'Unable to reach authentication server.' };
+      return {
+        success: false,
+        message: 'Unable to reach authentication server. Use Demo Mode below to explore.',
+      };
+    }
+  };
+
+  const buildDemoSampleOrders = (): RestaurantOrder[] => [
+    {
+      id: 'DEMO-101',
+      tableNumber: '04',
+      customerPhone: '',
+      customerName: 'Table 04 Guest',
+      items: [
+        {
+          itemId: 'M-STR-01',
+          name: 'Paneer Tikka',
+          quantity: 1,
+          selectedAddOns: [],
+          itemPricePaise: 22000,
+          totalPricePaise: 22000,
+        },
+        {
+          itemId: 'M-BRD-01',
+          name: 'Butter Naan',
+          quantity: 2,
+          selectedAddOns: [],
+          itemPricePaise: 5000,
+          totalPricePaise: 10000,
+        },
+      ],
+      subtotalPaise: 32000,
+      taxPaise: 1600,
+      totalPaise: 33600,
+      orderStatus: 'WAITING_FOR_WAITER',
+      paymentStatus: 'UNPAID',
+      createdAt: new Date(Date.now() - 3 * 60 * 1000).toISOString(),
+      stampAwarded: false,
+    },
+    {
+      id: 'DEMO-102',
+      tableNumber: '06',
+      customerPhone: '',
+      customerName: 'Table 06 Guest',
+      items: [
+        {
+          itemId: 'M-MAIN-02',
+          name: 'Paneer Butter Masala',
+          quantity: 1,
+          selectedAddOns: [],
+          itemPricePaise: 26000,
+          totalPricePaise: 26000,
+        },
+      ],
+      subtotalPaise: 26000,
+      taxPaise: 1300,
+      totalPaise: 27300,
+      orderStatus: 'PREPARING',
+      paymentStatus: 'UNPAID',
+      createdAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
+      waiterAction: {
+        staffId: 'ST-W01',
+        staffName: 'Rohan Sharma',
+        confirmedAt: new Date(Date.now() - 8 * 60 * 1000).toISOString(),
+      },
+      kitchenAction: {
+        startedAt: new Date(Date.now() - 6 * 60 * 1000).toISOString(),
+      },
+      stampAwarded: false,
+    },
+  ];
+
+  const enterDemoStaffMode = (role: StaffRole, rememberDevice: boolean = true) => {
+    const staffMeta = STAFF_USERS.find(u => u.role === role) || STAFF_USERS[0];
+    setActiveStaff({
+      id: staffMeta.id,
+      name: `${staffMeta.name} (Demo)`,
+      role: staffMeta.role,
+      token: `demo_local_${staffMeta.role}`,
+      rememberDevice,
+      isDemoBypass: true,
+    });
+    if (orders.length === 0) {
+      setOrders(buildDemoSampleOrders());
     }
   };
 
@@ -547,208 +641,449 @@ export const RestaurantProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     localStorage.removeItem(STORAGE_KEYS.STAFF);
   };
 
+  const isDemoMode = Boolean(activeStaff?.isDemoBypass || activeStaff?.token?.startsWith('demo_local_'));
+
   // Submit Order Request
   const submitOrderRequest = async (specialNotes?: string): Promise<RestaurantOrder | null> => {
     if (cartItems.length === 0 || !customerSession) return null;
 
-    try {
-      const res = await fetch('/api/orders', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          tableNumber: currentTable,
-          customerPhone: customerSession.phone,
-          customerName: customerSession.name,
-          customerEmail: customerSession.email,
-          items: cartItems,
-          notes: specialNotes,
-        }),
-      });
+    if (!isDemoMode) {
+      try {
+        const res = await fetch('/api/orders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tableNumber: currentTable,
+            customerPhone: customerSession.phone,
+            customerName: customerSession.name,
+            customerEmail: customerSession.email,
+            items: cartItems,
+            notes: specialNotes,
+          }),
+        });
 
-      if (res.ok) {
-        const createdOrder: RestaurantOrder = await res.json();
-        clearCart();
-        return createdOrder;
+        if (res.ok) {
+          const createdOrder: RestaurantOrder = await res.json();
+          clearCart();
+          return createdOrder;
+        }
+      } catch {
+        // fall through to local demo order creation if backend unreachable
       }
-    } catch (err) {
-      console.error('Order submission error:', err);
     }
-    return null;
+
+    const fallbackOrder: RestaurantOrder = {
+      id: `R${1040 + orders.length + 1}`,
+      tableNumber: currentTable,
+      customerPhone: customerSession.phone,
+      customerName: customerSession.name,
+      customerEmail: customerSession.email,
+      items: cartItems.map(item => ({
+        ...item,
+        notes: specialNotes ? `${item.notes ? item.notes + ' | ' : ''}${specialNotes}` : item.notes,
+      })),
+      subtotalPaise: cartSubtotalPaise,
+      taxPaise: cartTaxPaise,
+      totalPaise: cartTotalPaise,
+      orderStatus: 'WAITING_FOR_WAITER',
+      paymentStatus: 'UNPAID',
+      createdAt: new Date().toISOString(),
+      stampAwarded: false,
+    };
+    setOrders(prev => [fallbackOrder, ...prev]);
+    clearCart();
+    return fallbackOrder;
   };
 
   const confirmOrder = async (orderId: string) => {
-    await fetch(`/api/orders/${orderId}/confirm`, {
-      method: 'PATCH',
-      headers: getStaffHeaders(),
-    });
+    if (!isDemoMode) {
+      try {
+        const res = await fetch(`/api/orders/${orderId}/confirm`, {
+          method: 'PATCH',
+          headers: getStaffHeaders(),
+        });
+        if (res.ok || res.status === 401 || res.status === 403) return;
+      } catch {
+        // fallback below if backend unreachable
+      }
+    }
+    setOrders(prev =>
+      prev.map(o =>
+        o.id === orderId
+          ? {
+              ...o,
+              orderStatus: 'CONFIRMED',
+              waiterAction: {
+                staffId: activeStaff?.id || 'ST-W01',
+                staffName: activeStaff?.name || 'Floor Waiter',
+                confirmedAt: new Date().toISOString(),
+              },
+            }
+          : o
+      )
+    );
   };
 
   const rejectOrder = async (orderId: string, _staffId: string, reason: string) => {
-    await fetch(`/api/orders/${orderId}/reject`, {
-      method: 'PATCH',
-      headers: getStaffHeaders(),
-      body: JSON.stringify({ reason }),
-    });
+    if (!isDemoMode) {
+      try {
+        const res = await fetch(`/api/orders/${orderId}/reject`, {
+          method: 'PATCH',
+          headers: getStaffHeaders(),
+          body: JSON.stringify({ reason }),
+        });
+        if (res.ok || res.status === 401 || res.status === 403) return;
+      } catch {
+        // fallback below
+      }
+    }
+    setOrders(prev =>
+      prev.map(o =>
+        o.id === orderId
+          ? {
+              ...o,
+              orderStatus: 'REJECTED',
+              waiterAction: {
+                staffId: activeStaff?.id || 'ST-W01',
+                staffName: activeStaff?.name || 'Floor Waiter',
+                confirmedAt: new Date().toISOString(),
+                rejectionReason: reason,
+              },
+            }
+          : o
+      )
+    );
   };
 
   const startPreparingOrder = async (orderId: string) => {
-    await fetch(`/api/orders/${orderId}/prep`, {
-      method: 'PATCH',
-      headers: getStaffHeaders(),
-    });
+    if (!isDemoMode) {
+      try {
+        const res = await fetch(`/api/orders/${orderId}/prep`, {
+          method: 'PATCH',
+          headers: getStaffHeaders(),
+        });
+        if (res.ok || res.status === 401 || res.status === 403) return;
+      } catch {
+        // fallback below
+      }
+    }
+    setOrders(prev =>
+      prev.map(o =>
+        o.id === orderId
+          ? {
+              ...o,
+              orderStatus: 'PREPARING',
+              kitchenAction: { ...o.kitchenAction, startedAt: new Date().toISOString() },
+            }
+          : o
+      )
+    );
   };
 
   const markOrderReady = async (orderId: string) => {
-    await fetch(`/api/orders/${orderId}/ready`, {
-      method: 'PATCH',
-      headers: getStaffHeaders(),
-    });
+    if (!isDemoMode) {
+      try {
+        const res = await fetch(`/api/orders/${orderId}/ready`, {
+          method: 'PATCH',
+          headers: getStaffHeaders(),
+        });
+        if (res.ok || res.status === 401 || res.status === 403) return;
+      } catch {
+        // fallback below
+      }
+    }
+    setOrders(prev =>
+      prev.map(o =>
+        o.id === orderId
+          ? {
+              ...o,
+              orderStatus: 'READY',
+              kitchenAction: { ...o.kitchenAction, readyAt: new Date().toISOString() },
+            }
+          : o
+      )
+    );
   };
 
   const markOrderServed = async (orderId: string) => {
-    await fetch(`/api/orders/${orderId}/serve`, {
-      method: 'PATCH',
-      headers: getStaffHeaders(),
-    });
+    if (!isDemoMode) {
+      try {
+        const res = await fetch(`/api/orders/${orderId}/serve`, {
+          method: 'PATCH',
+          headers: getStaffHeaders(),
+        });
+        if (res.ok || res.status === 401 || res.status === 403) return;
+      } catch {
+        // fallback below
+      }
+    }
+    setOrders(prev => prev.map(o => (o.id === orderId ? { ...o, orderStatus: 'SERVED' } : o)));
   };
 
   const recordPayment = async (orderId: string, method: PaymentMethod) => {
-    await fetch(`/api/orders/${orderId}/pay`, {
-      method: 'POST',
-      headers: getStaffHeaders(),
-      body: JSON.stringify({ method }),
-    });
+    if (!isDemoMode) {
+      try {
+        const res = await fetch(`/api/orders/${orderId}/pay`, {
+          method: 'POST',
+          headers: getStaffHeaders(),
+          body: JSON.stringify({ method }),
+        });
+        if (res.ok || res.status === 401 || res.status === 403) return;
+      } catch {
+        // fallback below
+      }
+    }
+    setOrders(prev =>
+      prev.map(o =>
+        o.id === orderId
+          ? {
+              ...o,
+              paymentStatus: 'PAID',
+              paymentMethod: method,
+              cashierAction: {
+                cashierId: activeStaff?.id || 'ST-C01',
+                cashierName: activeStaff?.name || 'Cashier Desk',
+                paidAt: new Date().toISOString(),
+                tenderMethod: method,
+              },
+            }
+          : o
+      )
+    );
   };
 
   const submitReview = async (orderId: string, rating: number, comment: string) => {
-    await fetch(`/api/orders/${orderId}/review`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rating, comment }),
-    });
+    if (!isDemoMode) {
+      try {
+        const res = await fetch(`/api/orders/${orderId}/review`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ rating, comment }),
+        });
+        if (res.ok) return;
+      } catch {
+        // fallback below
+      }
+    }
+    setOrders(prev =>
+      prev.map(o =>
+        o.id === orderId ? { ...o, review: { rating, comment, createdAt: new Date().toISOString() } } : o
+      )
+    );
   };
 
   const requestService = async (type: ServiceRequestType): Promise<boolean> => {
-    try {
-      const res = await fetch('/api/service-calls', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tableNumber: currentTable, type }),
-      });
-      return res.ok;
-    } catch {
-      return false;
+    if (!isDemoMode) {
+      try {
+        const res = await fetch('/api/service-calls', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tableNumber: currentTable, type }),
+        });
+        if (res.ok) return true;
+      } catch {
+        // fallback below
+      }
     }
+    setServiceRequests(prev => [
+      {
+        id: `SC-${Date.now().toString().slice(-4)}`,
+        tableNumber: currentTable,
+        type,
+        requestedAt: new Date().toISOString(),
+        status: 'pending',
+      },
+      ...prev,
+    ]);
+    return true;
   };
 
   const resolveServiceRequest = async (id: string) => {
-    await fetch(`/api/service-calls/${id}/resolve`, {
-      method: 'PATCH',
-      headers: getStaffHeaders(),
-    });
+    if (!isDemoMode) {
+      try {
+        const res = await fetch(`/api/service-calls/${id}/resolve`, {
+          method: 'PATCH',
+          headers: getStaffHeaders(),
+        });
+        if (res.ok || res.status === 401 || res.status === 403) return;
+      } catch {
+        // fallback below
+      }
+    }
+    setServiceRequests(prev => prev.map(s => (s.id === id ? { ...s, status: 'resolved' } : s)));
   };
 
   const toggleMenuItemAvailability = async (id: string, isAvailable: boolean) => {
-    await fetch(`/api/menu/${id}/availability`, {
-      method: 'PATCH',
-      headers: getStaffHeaders(),
-      body: JSON.stringify({ isAvailable }),
-    });
+    if (!isDemoMode) {
+      try {
+        const res = await fetch(`/api/menu/${id}/availability`, {
+          method: 'PATCH',
+          headers: getStaffHeaders(),
+          body: JSON.stringify({ isAvailable }),
+        });
+        if (res.ok || res.status === 401 || res.status === 403) return;
+      } catch {
+        // fallback below
+      }
+    }
+    setMenuItems(prev => prev.map(m => (m.id === id ? { ...m, isAvailable } : m)));
   };
 
   const addMenuItem = async (item: Omit<MenuItem, 'id'>): Promise<boolean> => {
-    try {
-      const res = await fetch('/api/menu', {
-        method: 'POST',
-        headers: getStaffHeaders(),
-        body: JSON.stringify(item),
-      });
-      return res.ok;
-    } catch {
-      return false;
+    if (!isDemoMode) {
+      try {
+        const res = await fetch('/api/menu', {
+          method: 'POST',
+          headers: getStaffHeaders(),
+          body: JSON.stringify(item),
+        });
+        if (res.ok) return true;
+        if (res.status === 401 || res.status === 403 || res.status === 400) return false;
+      } catch {
+        // fallback below
+      }
     }
+    const localItem: MenuItem = { ...item, id: `M-DEMO-${Date.now().toString().slice(-5)}` };
+    setMenuItems(prev => [...prev, localItem]);
+    return true;
   };
 
   const addMenuItemsBulk = async (
     items: ScannedMenuDraft[]
   ): Promise<{ ok: boolean; addedCount?: number; error?: string }> => {
-    try {
-      const res = await fetch('/api/menu/bulk', {
-        method: 'POST',
-        headers: getStaffHeaders(),
-        body: JSON.stringify({ items }),
-      });
-      const rawText = await res.text();
-      let data: any = {};
+    if (!isDemoMode) {
       try {
-        data = rawText ? JSON.parse(rawText) : {};
+        const res = await fetch('/api/menu/bulk', {
+          method: 'POST',
+          headers: getStaffHeaders(),
+          body: JSON.stringify({ items }),
+        });
+        const rawText = await res.text();
+        let data: any = {};
+        try {
+          data = rawText ? JSON.parse(rawText) : {};
+        } catch {
+          data = {};
+        }
+        if (res.status === 401) {
+          return { ok: false, error: 'Admin session expired. Please lock and sign in again.' };
+        }
+        if (res.ok) return { ok: true, addedCount: data.addedCount };
+        if (res.status !== 404) return { ok: false, error: data.error || 'Failed to add dishes.' };
       } catch {
-        data = {};
+        // fallback below for demo/offline
       }
-      if (res.status === 401) {
-        return { ok: false, error: 'Admin session expired. Please lock and sign in again.' };
-      }
-      if (!res.ok) return { ok: false, error: data.error || 'Failed to add dishes.' };
-      return { ok: true, addedCount: data.addedCount };
-    } catch {
-      return { ok: false, error: 'Could not reach server while saving menu items.' };
     }
+    const created: MenuItem[] = items.map((d, i) => ({
+      id: `M-DEMO-${Date.now().toString().slice(-4)}-${i}`,
+      name: d.name,
+      category: d.category,
+      description: d.description || `Freshly prepared ${d.name}.`,
+      pricePaise: Math.round(d.priceRupees * 100),
+      isVeg: d.isVeg,
+      isAvailable: true,
+      spicyLevel: d.spicyLevel,
+      image:
+        d.image ||
+        'https://images.unsplash.com/photo-1546833999-b9f581a1996d?w=500&auto=format&fit=crop&q=80',
+      portionOptions: [],
+      addOns: [],
+    }));
+    setMenuItems(prev => [...prev, ...created]);
+    return { ok: true, addedCount: created.length };
   };
 
   const scanMenu = async (payload: {
     imageDataUrl?: string;
     menuText?: string;
   }): Promise<{ items: ScannedMenuDraft[]; source?: string; error?: string }> => {
-    try {
-      const res = await fetch('/api/admin/scan-menu', {
-        method: 'POST',
-        headers: getStaffHeaders(),
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(35000),
-      });
-      const rawText = await res.text();
-      let data: any = {};
+    if (!isDemoMode) {
       try {
-        data = rawText ? JSON.parse(rawText) : {};
-      } catch {
-        data = {};
+        const res = await fetch('/api/admin/scan-menu', {
+          method: 'POST',
+          headers: getStaffHeaders(),
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(35000),
+        });
+        const rawText = await res.text();
+        let data: any = {};
+        try {
+          data = rawText ? JSON.parse(rawText) : {};
+        } catch {
+          data = {};
+        }
+        if (res.status === 401) {
+          return { items: [], error: 'Admin session expired. Please lock and sign in again.' };
+        }
+        if (res.ok) return { items: data.items || [], source: data.source };
+        if (res.status !== 404) return { items: [], error: data.error || 'Could not scan menu.' };
+      } catch (err: any) {
+        if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+          return { items: [], error: 'Menu scan timed out. Try a smaller photo or paste menu lines.' };
+        }
+        // fall through to client-side text parser if in demo/static hosting
       }
-      if (res.status === 401) {
-        return { items: [], error: 'Admin session expired. Please lock and sign in again.' };
-      }
-      if (!res.ok) return { items: [], error: data.error || 'Could not scan menu.' };
-      return { items: data.items || [], source: data.source };
-    } catch (err: any) {
-      if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
-        return { items: [], error: 'Menu scan timed out. Try a smaller photo or paste menu lines.' };
-      }
-      return { items: [], error: 'Connection interrupted while scanning menu. Please try again.' };
     }
+
+    const txt = (payload.menuText || '').trim();
+    if (txt) {
+      const parsed: ScannedMenuDraft[] = [];
+      for (const line of txt.split(/\r?\n/)) {
+        const m = line.trim().match(/^([A-Za-z0-9\s&()'\/,-]{2,55}?)\s*(?:[-–:|]\s*|\s+)(?:₹|rs\.?|inr)?\s*(\d{2,5})/i);
+        if (m) {
+          parsed.push({
+            name: m[1].trim(),
+            category: 'mains',
+            priceRupees: parseInt(m[2], 10),
+            description: `Freshly prepared ${m[1].trim()}.`,
+            isVeg: !/\b(chicken|mutton|fish|egg)\b/i.test(m[1]),
+            spicyLevel: 1,
+          });
+        }
+      }
+      if (parsed.length > 0) return { items: parsed, source: 'demo_text_parser' };
+    }
+    return {
+      items: [],
+      error: isDemoMode
+        ? 'In Demo Mode (no backend), paste menu lines like "Paneer Tikka - 240" to parse dishes locally.'
+        : 'Connection interrupted while scanning menu. Please try again.',
+    };
   };
 
   const updateMenuItem = async (id: string, updates: Partial<MenuItem>): Promise<boolean> => {
-    try {
-      const res = await fetch(`/api/menu/${id}`, {
-        method: 'PUT',
-        headers: getStaffHeaders(),
-        body: JSON.stringify(updates),
-      });
-      return res.ok;
-    } catch {
-      return false;
+    if (!isDemoMode) {
+      try {
+        const res = await fetch(`/api/menu/${id}`, {
+          method: 'PUT',
+          headers: getStaffHeaders(),
+          body: JSON.stringify(updates),
+        });
+        if (res.ok) return true;
+        if (res.status === 401 || res.status === 403 || res.status === 400) return false;
+      } catch {
+        // fallback below
+      }
     }
+    setMenuItems(prev => prev.map(m => (m.id === id ? { ...m, ...updates } : m)));
+    return true;
   };
 
   const deleteMenuItem = async (id: string): Promise<boolean> => {
-    try {
-      const res = await fetch(`/api/menu/${id}`, {
-        method: 'DELETE',
-        headers: getStaffHeaders(),
-      });
-      return res.ok;
-    } catch {
-      return false;
+    if (!isDemoMode) {
+      try {
+        const res = await fetch(`/api/menu/${id}`, {
+          method: 'DELETE',
+          headers: getStaffHeaders(),
+        });
+        if (res.ok) return true;
+        if (res.status === 401 || res.status === 403) return false;
+      } catch {
+        // fallback below
+      }
     }
+    setMenuItems(prev => prev.filter(m => m.id !== id));
+    return true;
   };
 
   const getActiveOrderByTable = (table: string): RestaurantOrder | undefined => {
@@ -786,10 +1121,22 @@ export const RestaurantProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const resetDemoData = async () => {
-    await fetch('/api/admin/reset-demo', {
-      method: 'POST',
-      headers: getStaffHeaders(),
-    });
+    if (isDemoMode) {
+      setOrders(buildDemoSampleOrders());
+      setMenuItems(INITIAL_MENU_ITEMS);
+      setServiceRequests([]);
+      return;
+    }
+    try {
+      await fetch('/api/admin/reset-demo', {
+        method: 'POST',
+        headers: getStaffHeaders(),
+      });
+    } catch {
+      setOrders(buildDemoSampleOrders());
+      setMenuItems(INITIAL_MENU_ITEMS);
+      setServiceRequests([]);
+    }
   };
 
   return (
@@ -804,6 +1151,7 @@ export const RestaurantProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         logoutCustomer,
         activeStaff,
         loginStaffWithPin,
+        enterDemoStaffMode,
         switchStaffRole,
         exitStaffToGuestView,
         logoutStaff,

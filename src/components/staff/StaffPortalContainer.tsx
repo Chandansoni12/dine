@@ -123,6 +123,11 @@ export const StaffPortalContainer: React.FC<StaffPortalContainerProps> = ({
               <span className="text-[10px] uppercase font-mono font-bold tracking-wider bg-stone-800 text-amber-300 border border-stone-700 px-2 py-0.5 rounded-md">
                 {currentRoleView === 'manager' ? 'Owner Studio' : 'Operations'}
               </span>
+              {activeStaff?.isDemoBypass && (
+                <span className="text-[10px] uppercase font-mono font-bold tracking-wider bg-amber-600/20 text-amber-300 border border-amber-600/40 px-2 py-0.5 rounded-md">
+                  Demo Mode
+                </span>
+              )}
             </div>
           </div>
 

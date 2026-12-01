@@ -56,7 +56,7 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
   onSuccess,
   initialRole = 'waiter',
 }) => {
-  const { loginStaffWithPin } = useRestaurant();
+  const { loginStaffWithPin, enterDemoStaffMode } = useRestaurant();
   const [pin, setPin] = useState('');
   const [showPasscode, setShowPasscode] = useState(false);
   const [rememberDevice, setRememberDevice] = useState(true);
@@ -305,6 +305,25 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
             <ShieldCheck className="w-4 h-4" />
             <span>{isVerifying ? 'Verifying...' : `Unlock ${currentConfig.title.split(' ')[0]} Portal`}</span>
           </button>
+
+          {/* Demo Bypass Section (For Demo Purpose Only) */}
+          <div className="pt-2.5 border-t border-stone-800 space-y-1.5">
+            <div className="flex items-center justify-between text-[10px] text-stone-400">
+              <span className="uppercase tracking-wider font-semibold">For Demo Purpose Only</span>
+              <span>No backend required</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                enterDemoStaffMode(selectedRole, rememberDevice);
+                onSuccess();
+                onClose();
+              }}
+              className="w-full py-2 px-3 rounded-xl border border-stone-700 bg-stone-950 hover:bg-stone-800 text-stone-200 text-xs font-semibold transition-colors"
+            >
+              Demo Bypass: Open {currentConfig.title.split(' ')[0]} View
+            </button>
+          </div>
         </form>
       </div>
     </div>
