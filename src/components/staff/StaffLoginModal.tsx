@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useRestaurant } from '../../context/RestaurantContext';
 import { StaffRole } from '../../types/restaurant';
-import { Lock, X, Bell, LayoutDashboard, ChefHat, Receipt, ShieldCheck } from 'lucide-react';
+import { X, Bell, LayoutDashboard, ChefHat, Receipt, ShieldCheck } from 'lucide-react';
 
 interface StaffLoginModalProps {
   isOpen: boolean;
@@ -10,38 +10,53 @@ interface StaffLoginModalProps {
   initialRole?: StaffRole;
 }
 
-const ROLE_CONFIG: Record<StaffRole, { title: string; subtitle: string; color: string; pinPlaceholder: string; icon: React.ReactNode; defaultPin: string }> = {
+const ROLE_CONFIG: Record<
+  StaffRole,
+  {
+    title: string;
+    subtitle: string;
+    pinPlaceholder: string;
+    icon: React.ReactNode;
+    defaultPin: string;
+    dotClass: string;
+    buttonClass: string;
+  }
+> = {
   waiter: {
     title: 'Floor Waiter POS',
-    subtitle: 'Verify table presence, confirm orders, attend water calls',
-    color: 'amber',
+    subtitle: 'Verify table presence, confirm orders, attend guest calls',
     pinPlaceholder: 'PIN: 1111',
     defaultPin: '1111',
     icon: <Bell className="w-5 h-5 text-amber-400" />,
+    dotClass: 'bg-amber-500 border-amber-500',
+    buttonClass: 'bg-amber-600 hover:bg-amber-500 text-white',
   },
   manager: {
-    title: 'Admin & Manager Studio',
-    subtitle: 'Add dishes, edit menu, inspect PostgreSQL database',
-    color: 'purple',
+    title: 'Admin & Manager Hub',
+    subtitle: 'Manage menu items, inspect database records, view floor stats',
     pinPlaceholder: 'PIN: 4444',
     defaultPin: '4444',
-    icon: <LayoutDashboard className="w-5 h-5 text-purple-400" />,
+    icon: <LayoutDashboard className="w-5 h-5 text-stone-200" />,
+    dotClass: 'bg-stone-100 border-stone-100',
+    buttonClass: 'bg-stone-100 hover:bg-white text-stone-950',
   },
   kitchen: {
     title: 'Kitchen Display (KDS)',
-    subtitle: 'Cooking queue, prep timers, 86 stock management',
-    color: 'indigo',
+    subtitle: 'Active cooking queue, prep timers, stock toggles',
     pinPlaceholder: 'PIN: 2222',
     defaultPin: '2222',
-    icon: <ChefHat className="w-5 h-5 text-indigo-400" />,
+    icon: <ChefHat className="w-5 h-5 text-teal-400" />,
+    dotClass: 'bg-teal-500 border-teal-500',
+    buttonClass: 'bg-teal-600 hover:bg-teal-500 text-white',
   },
   cashier: {
     title: 'Cashier & Billing',
-    subtitle: 'Settle checks (UPI/Cash/Card) & award stamp rewards',
-    color: 'emerald',
+    subtitle: 'Settle checks (UPI / Cash / Card) and credit loyalty stamps',
     pinPlaceholder: 'PIN: 3333',
     defaultPin: '3333',
     icon: <Receipt className="w-5 h-5 text-emerald-400" />,
+    dotClass: 'bg-emerald-500 border-emerald-500',
+    buttonClass: 'bg-emerald-600 hover:bg-emerald-500 text-white',
   },
 };
 
@@ -70,12 +85,12 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
   const currentConfig = ROLE_CONFIG[selectedRole] || ROLE_CONFIG.waiter;
 
   const handleKeyClick = (digit: string) => {
+    if (isVerifying) return;
     if (pin.length < 4) {
       const nextPin = pin + digit;
       setPin(nextPin);
       setErrorMsg('');
 
-      // Auto-submit on 4th digit for native POS feel
       if (nextPin.length === 4) {
         verifyPin(nextPin, selectedRole);
       }
@@ -121,25 +136,24 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/80 backdrop-blur-md animate-fade-in">
-      <div className="relative w-full max-w-sm bg-slate-900 border border-slate-800 rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 text-white shadow-2xl overflow-hidden max-h-[96vh] flex flex-col">
-        {/* Close button */}
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-stone-950/75 backdrop-blur-xs animate-fade-in">
+      <div className="relative w-full max-w-sm bg-stone-900 border border-stone-800 rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 text-white shadow-xl overflow-hidden max-h-[96vh] flex flex-col">
         <button
           onClick={onClose}
-          className="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-400 flex items-center justify-center transition-colors z-10"
+          className="absolute top-4 right-4 w-8 h-8 rounded-full bg-stone-800 hover:bg-stone-700 text-stone-400 flex items-center justify-center transition-colors z-10"
         >
           <X className="w-4 h-4" />
         </button>
 
-        {/* Role Picker Pills (Mobile Native Style) */}
-        <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-800 mb-4 text-xs font-bold">
+        {/* Role Picker Pills */}
+        <div className="flex bg-stone-950 p-1 rounded-xl border border-stone-800 mb-4 mt-1 text-xs font-semibold pr-8 sm:pr-1">
           <button
             type="button"
             onClick={() => handleQuickRoleSelect('waiter')}
-            className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1 transition-all ${
+            className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1 transition-colors ${
               selectedRole === 'waiter'
-                ? 'bg-amber-500 text-slate-950 shadow-sm'
-                : 'text-slate-400 hover:text-white'
+                ? 'bg-amber-600 text-white'
+                : 'text-stone-400 hover:text-white'
             }`}
           >
             <Bell className="w-3.5 h-3.5" />
@@ -148,10 +162,10 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
           <button
             type="button"
             onClick={() => handleQuickRoleSelect('manager')}
-            className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1 transition-all ${
+            className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1 transition-colors ${
               selectedRole === 'manager'
-                ? 'bg-purple-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-white'
+                ? 'bg-stone-100 text-stone-950'
+                : 'text-stone-400 hover:text-white'
             }`}
           >
             <LayoutDashboard className="w-3.5 h-3.5" />
@@ -160,10 +174,10 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
           <button
             type="button"
             onClick={() => handleQuickRoleSelect('kitchen')}
-            className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1 transition-all ${
+            className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1 transition-colors ${
               selectedRole === 'kitchen'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-white'
+                ? 'bg-teal-600 text-white'
+                : 'text-stone-400 hover:text-white'
             }`}
           >
             <ChefHat className="w-3.5 h-3.5" />
@@ -172,10 +186,10 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
           <button
             type="button"
             onClick={() => handleQuickRoleSelect('cashier')}
-            className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1 transition-all ${
+            className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1 transition-colors ${
               selectedRole === 'cashier'
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-white'
+                ? 'bg-emerald-600 text-white'
+                : 'text-stone-400 hover:text-white'
             }`}
           >
             <Receipt className="w-3.5 h-3.5" />
@@ -185,28 +199,26 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
 
         {/* Selected Role Header */}
         <div className="text-center mb-4">
-          <div className="w-12 h-12 rounded-2xl bg-slate-800/80 border border-slate-700/80 flex items-center justify-center mx-auto mb-2">
+          <div className="w-11 h-11 rounded-xl bg-stone-800 border border-stone-700 flex items-center justify-center mx-auto mb-2">
             {currentConfig.icon}
           </div>
           <h3 className="text-base font-bold tracking-tight text-white">{currentConfig.title}</h3>
-          <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">{currentConfig.subtitle}</p>
+          <p className="text-[11px] text-stone-400 mt-0.5 leading-snug">{currentConfig.subtitle}</p>
         </div>
 
-        {/* PIN Display Dots */}
-        <div className="bg-slate-950 rounded-2xl p-3 border border-slate-800 text-center mb-3">
-          <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold block mb-1">
-            Enter 4-Digit Security PIN
+        {/* PIN Display Dots (Crisp flat indicators, no glow) */}
+        <div className="bg-stone-950 rounded-xl p-3 border border-stone-800 text-center mb-3">
+          <span className="text-[10px] uppercase tracking-wider text-stone-500 font-bold block mb-1.5">
+            Enter 4-Digit PIN
           </span>
-          <div className="flex items-center justify-center gap-3 h-7">
+          <div className="flex items-center justify-center gap-3.5 h-6">
             {[0, 1, 2, 3].map(idx => (
               <div
                 key={idx}
-                className={`w-3.5 h-3.5 rounded-full border transition-all ${
+                className={`w-3.5 h-3.5 rounded-full border transition-colors ${
                   pin.length > idx
-                    ? selectedRole === 'manager'
-                      ? 'bg-purple-500 border-purple-500 shadow-[0_0_8px_rgba(168,85,247,0.6)]'
-                      : 'bg-amber-400 border-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.6)]'
-                    : 'border-slate-700 bg-slate-900'
+                    ? currentConfig.dotClass
+                    : 'border-stone-700 bg-stone-900'
                 }`}
               />
             ))}
@@ -221,7 +233,7 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
               key={num}
               type="button"
               onClick={() => handleKeyClick(num)}
-              className="py-3 bg-slate-800 hover:bg-slate-700 active:bg-slate-600 rounded-xl font-mono text-lg font-bold text-slate-100 transition-colors"
+              className="py-3 bg-stone-800 hover:bg-stone-700 active:bg-stone-600 rounded-xl font-mono text-lg font-bold text-stone-100 transition-colors"
             >
               {num}
             </button>
@@ -229,45 +241,37 @@ export const StaffLoginModal: React.FC<StaffLoginModalProps> = ({
           <button
             type="button"
             onClick={handleClear}
-            className="py-3 bg-slate-800/40 hover:bg-slate-800 text-slate-400 rounded-xl text-xs font-semibold transition-colors"
+            className="py-3 bg-stone-800/50 hover:bg-stone-800 text-stone-400 rounded-xl text-xs font-semibold transition-colors"
           >
             Clear
           </button>
           <button
             type="button"
             onClick={() => handleKeyClick('0')}
-            className="py-3 bg-slate-800 hover:bg-slate-700 active:bg-slate-600 rounded-xl font-mono text-lg font-bold text-slate-100 transition-colors"
+            className="py-3 bg-stone-800 hover:bg-stone-700 active:bg-stone-600 rounded-xl font-mono text-lg font-bold text-stone-100 transition-colors"
           >
             0
           </button>
           <button
             type="button"
             onClick={handleBackspace}
-            className="py-3 bg-slate-800/40 hover:bg-slate-800 text-slate-400 rounded-xl text-base font-semibold transition-colors"
+            className="py-3 bg-stone-800/50 hover:bg-stone-800 text-stone-400 rounded-xl text-base font-semibold transition-colors"
           >
             ⌫
           </button>
         </div>
 
-        {/* 1-Tap Quick Demo Credentials Helper */}
-        <div className="pt-2.5 border-t border-slate-800/80">
-          <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1.5">
-            <span className="font-medium">1-Tap Fast Demo Sign-In:</span>
+        {/* Quick Demo Sign-In */}
+        <div className="pt-2.5 border-t border-stone-800">
+          <div className="flex items-center justify-between text-[11px] text-stone-400 mb-1.5">
+            <span className="font-medium">Quick Staff Sign-In</span>
             <span className="font-mono text-[10px] text-amber-400">PIN: {currentConfig.defaultPin}</span>
           </div>
 
           <button
             type="button"
             onClick={() => handleAutoFillAndLogin(selectedRole, currentConfig.defaultPin)}
-            className={`w-full py-2.5 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-1.5 ${
-              selectedRole === 'manager'
-                ? 'bg-purple-600 hover:bg-purple-500 text-white'
-                : selectedRole === 'waiter'
-                ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
-                : selectedRole === 'kitchen'
-                ? 'bg-indigo-600 hover:bg-indigo-500 text-white'
-                : 'bg-emerald-600 hover:bg-emerald-500 text-white'
-            }`}
+            className={`w-full py-2.5 rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-1.5 ${currentConfig.buttonClass}`}
           >
             <ShieldCheck className="w-4 h-4" />
             <span>Sign In as {currentConfig.title.split(' ')[0]} ({currentConfig.defaultPin})</span>

@@ -5,15 +5,11 @@ import {
   Star,
   CheckCircle,
   MessageSquare,
-  Sparkles,
-  Wand2,
-  ThumbsUp,
+  PenLine,
   RefreshCw,
   Utensils,
   ShieldCheck,
-  Edit3,
   ExternalLink,
-  Copy,
   Check,
 } from 'lucide-react';
 
@@ -27,7 +23,6 @@ export const CustomerReviewModal: React.FC<CustomerReviewModalProps> = ({ isOpen
     useRestaurant();
   const activeOrder = getCustomerActiveOrder();
 
-  // Find any recent completed/served order for this table or diner
   const recentOrder =
     activeOrder ||
     orders.find(
@@ -41,12 +36,11 @@ export const CustomerReviewModal: React.FC<CustomerReviewModalProps> = ({ isOpen
   const [comment, setComment] = useState('');
   const [selectedTags, setSelectedTags] = useState<string[]>([
     'Delicious Food',
-    'Fast Waiter Service',
+    'Attentive Service',
   ]);
   const [submitted, setSubmitted] = useState(false);
   const [copiedGoogle, setCopiedGoogle] = useState(false);
 
-  // AI Review Assistant States
   const [showAiAssistant, setShowAiAssistant] = useState(false);
   const [aiMode, setAiMode] = useState<'generate' | 'enhance'>('generate');
   const [aiStyle, setAiStyle] = useState<'warm' | 'foodie' | 'crisp' | 'family'>('warm');
@@ -57,10 +51,10 @@ export const CustomerReviewModal: React.FC<CustomerReviewModalProps> = ({ isOpen
 
   const quickTags = [
     'Delicious Food',
-    'Fast Waiter Service',
-    'Perfect Spice Level',
+    'Attentive Service',
+    'Balanced Spices',
     'Fresh & Hot',
-    'Clean & Hygienic',
+    'Clean & Welcoming',
     'Great Hospitality',
   ];
 
@@ -103,9 +97,8 @@ export const CustomerReviewModal: React.FC<CustomerReviewModalProps> = ({ isOpen
       }
     } catch (err) {
       console.error(err);
-      // Fallback preview
       setAiGeneratedPreview(
-        `We ordered ${orderedDishesList.join(' & ')} at Table ${currentTable}, and every single dish was freshly cooked with rich aromatic spices. The waiter verified our order in person, and the dining experience was wonderful!`
+        `We ordered ${orderedDishesList.join(' & ')} at Table ${currentTable}, and every dish was freshly cooked with great depth of flavor. Our server checked in promptly—would happily come back.`
       );
     } finally {
       setIsGeneratingAi(false);
@@ -131,60 +124,68 @@ export const CustomerReviewModal: React.FC<CustomerReviewModalProps> = ({ isOpen
     setSubmitted(true);
   };
 
+  const ratingLabels: Record<number, string> = {
+    5: 'Outstanding',
+    4: 'Very Good',
+    3: 'Good',
+    2: 'Fair',
+    1: 'Needs Improvement',
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/70 backdrop-blur-sm animate-fade-in">
-      <div className="relative w-full max-w-lg bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden max-h-[94vh] flex flex-col">
-        {/* Mobile handle */}
-        <div className="w-10 h-1 bg-slate-600/40 rounded-full mx-auto mt-2 sm:hidden shrink-0" />
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-stone-950/60 backdrop-blur-xs animate-fade-in">
+      <div className="relative w-full max-w-lg bg-[#FAF7F2] rounded-t-3xl sm:rounded-2xl border border-[#E7E0D6] shadow-xl overflow-hidden max-h-[94vh] flex flex-col">
+        <div className="w-10 h-1 bg-stone-400/50 rounded-full mx-auto mt-2 sm:hidden shrink-0" />
+
         {/* Header */}
-        <div className="p-5 bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 text-white flex items-center justify-between shrink-0">
+        <div className="p-5 bg-stone-900 text-white flex items-center justify-between shrink-0">
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-[10px] font-mono font-bold tracking-widest text-amber-400 uppercase bg-amber-400/10 px-2 py-0.5 rounded">
-                Dine-In Review · Table {currentTable}
+              <span className="text-[10px] font-mono font-bold tracking-wider text-amber-300 uppercase bg-stone-800 px-2 py-0.5 rounded">
+                Table {currentTable}
               </span>
               {recentOrder && (
-                <span className="text-[11px] text-slate-300">Order #{recentOrder.id}</span>
+                <span className="text-[11px] font-mono text-stone-400">Order #{recentOrder.id}</span>
               )}
             </div>
-            <h3 className="text-lg font-bold tracking-tight mt-1">Share Your Dining Feedback</h3>
+            <h3 className="font-display text-2xl tracking-tight mt-1">Share Your Dining Feedback</h3>
           </div>
 
           <button
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors"
+            className="w-8 h-8 rounded-full bg-stone-800 hover:bg-stone-700 text-white flex items-center justify-center transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {submitted ? (
-          <div className="p-8 text-center space-y-4">
-            <div className="w-14 h-14 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto shadow-sm">
-              <CheckCircle className="w-8 h-8" />
+          <div className="p-8 text-center space-y-4 bg-white">
+            <div className="w-14 h-14 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-full flex items-center justify-center mx-auto">
+              <CheckCircle className="w-7 h-7" />
             </div>
             <div>
-              <h4 className="text-xl font-bold text-slate-900">Thank you for your feedback!</h4>
-              <p className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed mt-1">
-                Your review has been verified for Table {currentTable}. Help other diners discover us by copying this review to Google Maps!
+              <h4 className="font-display text-2xl text-stone-900">Thank you for your feedback</h4>
+              <p className="text-xs text-stone-500 max-w-sm mx-auto leading-relaxed mt-1">
+                Your note for Table {currentTable} is saved. You can also copy it directly to Google Maps.
               </p>
             </div>
 
-            <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
+            <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-2.5">
               <button
                 type="button"
                 onClick={() => handlePostToGoogleMaps(comment)}
-                className="w-full sm:w-auto px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold text-xs rounded-xl shadow-md flex items-center justify-center gap-2 transition-all active:scale-95"
+                className="w-full sm:w-auto px-5 py-2.5 bg-stone-900 hover:bg-stone-800 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition-colors"
               >
                 {copiedGoogle ? (
                   <>
-                    <Check className="w-4 h-4 text-emerald-300" />
-                    <span>Copied & Opening Google Maps!</span>
+                    <Check className="w-4 h-4 text-emerald-400" />
+                    <span>Copied & Opening Maps</span>
                   </>
                 ) : (
                   <>
-                    <ExternalLink className="w-4 h-4" />
-                    <span>Post Directly to Google Maps</span>
+                    <ExternalLink className="w-4 h-4 text-amber-400" />
+                    <span>Post to Google Maps</span>
                   </>
                 )}
               </button>
@@ -192,18 +193,18 @@ export const CustomerReviewModal: React.FC<CustomerReviewModalProps> = ({ isOpen
               <button
                 type="button"
                 onClick={onClose}
-                className="w-full sm:w-auto px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl transition-colors"
+                className="w-full sm:w-auto px-5 py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-800 font-semibold text-xs rounded-xl transition-colors"
               >
                 Done
               </button>
             </div>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="p-5 overflow-y-auto space-y-4">
+          <form onSubmit={handleSubmit} className="p-5 overflow-y-auto space-y-4 bg-white">
             {/* 1. Star Rating */}
-            <div className="text-center py-2 bg-slate-50/70 rounded-2xl border border-slate-100 p-3">
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">
-                Tap Stars to Rate
+            <div className="text-center bg-[#FAF7F2] rounded-xl border border-[#E7E0D6] p-4">
+              <span className="text-[11px] font-semibold text-stone-500 uppercase tracking-wider block mb-2">
+                Rate Your Experience
               </span>
               <div className="flex items-center justify-center gap-2">
                 {[1, 2, 3, 4, 5].map(star => {
@@ -215,35 +216,27 @@ export const CustomerReviewModal: React.FC<CustomerReviewModalProps> = ({ isOpen
                       onMouseEnter={() => setHoverRating(star)}
                       onMouseLeave={() => setHoverRating(0)}
                       onClick={() => setRating(star)}
-                      className="p-1 transition-transform hover:scale-115 focus:outline-none"
+                      className="p-1 transition-transform hover:scale-110 focus:outline-none"
                     >
                       <Star
-                        className={`w-8 h-8 ${
+                        className={`w-7 h-7 ${
                           filled
-                            ? 'text-amber-500 fill-amber-500 drop-shadow-xs'
-                            : 'text-slate-200 fill-slate-100'
+                            ? 'text-amber-600 fill-amber-600'
+                            : 'text-stone-300 fill-stone-100'
                         }`}
                       />
                     </button>
                   );
                 })}
               </div>
-              <span className="text-xs font-bold text-slate-700 mt-1.5 block">
-                {rating === 5
-                  ? '⭐⭐⭐⭐⭐ Outstanding Experience'
-                  : rating === 4
-                  ? '⭐⭐⭐⭐ Very Good'
-                  : rating === 3
-                  ? '⭐⭐⭐ Average'
-                  : rating === 2
-                  ? '⭐⭐ Needs Improvement'
-                  : '⭐ Poor'}
+              <span className="text-xs font-bold text-stone-800 mt-1.5 block">
+                {rating} / 5 · {ratingLabels[rating]}
               </span>
             </div>
 
             {/* 2. Quick Tags */}
             <div>
-              <span className="text-xs font-bold text-slate-700 uppercase tracking-wider block mb-1.5">
+              <span className="text-xs font-semibold text-stone-700 block mb-2">
                 Highlights from your meal
               </span>
               <div className="flex flex-wrap gap-1.5">
@@ -254,10 +247,10 @@ export const CustomerReviewModal: React.FC<CustomerReviewModalProps> = ({ isOpen
                       type="button"
                       key={tag}
                       onClick={() => handleToggleTag(tag)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-all ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border ${
                         isSelected
-                          ? 'bg-amber-600 text-white shadow-xs'
-                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                          ? 'bg-amber-800 text-white border-amber-800'
+                          : 'bg-[#FAF7F2] text-stone-700 border-[#E2D9C9] hover:border-stone-400'
                       }`}
                     >
                       {tag}
@@ -267,22 +260,17 @@ export const CustomerReviewModal: React.FC<CustomerReviewModalProps> = ({ isOpen
               </div>
             </div>
 
-            {/* 3. AI Review Assistant Feature Banner */}
-            <div className="bg-gradient-to-r from-amber-500/10 via-orange-500/10 to-amber-500/5 border border-amber-300/80 rounded-2xl p-3.5 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-lg bg-amber-500 text-slate-950 flex items-center justify-center shadow-xs">
-                    <Sparkles className="w-4 h-4" />
+            {/* 3. Optional Writing Helper */}
+            <div className="bg-[#FAF7F2] border border-[#E2D9C9] rounded-xl p-3.5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-7 h-7 rounded-lg bg-[#EBE3D5] text-amber-900 flex items-center justify-center shrink-0">
+                    <PenLine className="w-3.5 h-3.5" />
                   </div>
                   <div>
-                    <h5 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                      <span>AI Review Assistant</span>
-                      <span className="text-[10px] text-amber-800 font-semibold bg-amber-100 px-1.5 py-0.2 rounded">
-                        Optional & Humanized
-                      </span>
-                    </h5>
-                    <p className="text-[11px] text-slate-600">
-                      With your permission, AI can draft or polish a personalized human review.
+                    <h5 className="text-xs font-bold text-stone-900">Need help phrasing?</h5>
+                    <p className="text-[11px] text-stone-500">
+                      Optionally draft or polish notes from the dishes you ordered.
                     </p>
                   </div>
                 </div>
@@ -290,24 +278,22 @@ export const CustomerReviewModal: React.FC<CustomerReviewModalProps> = ({ isOpen
                 <button
                   type="button"
                   onClick={() => setShowAiAssistant(s => !s)}
-                  className="px-2.5 py-1.5 bg-white hover:bg-slate-50 border border-amber-300 rounded-lg text-xs font-bold text-amber-900 shadow-xs transition-colors shrink-0"
+                  className="px-2.5 py-1.5 bg-white hover:bg-stone-50 border border-stone-300 rounded-lg text-xs font-semibold text-stone-800 transition-colors shrink-0"
                 >
-                  {showAiAssistant ? 'Hide AI' : 'Use AI'}
+                  {showAiAssistant ? 'Hide' : 'Draft Help'}
                 </button>
               </div>
 
-              {/* Collapsible AI Assistant Controls */}
               {showAiAssistant && (
-                <div className="pt-2 border-t border-amber-200/80 space-y-3 animate-fade-in">
-                  {/* Mode Selector */}
+                <div className="pt-3 border-t border-[#E2D9C9] space-y-3 animate-fade-in">
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => setAiMode('generate')}
-                      className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold border transition-all ${
+                      className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold border transition-colors ${
                         aiMode === 'generate'
-                          ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                          ? 'bg-stone-900 text-white border-stone-900'
+                          : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-50'
                       }`}
                     >
                       Draft from Dishes
@@ -315,45 +301,43 @@ export const CustomerReviewModal: React.FC<CustomerReviewModalProps> = ({ isOpen
                     <button
                       type="button"
                       onClick={() => setAiMode('enhance')}
-                      className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold border transition-all ${
+                      className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold border transition-colors ${
                         aiMode === 'enhance'
-                          ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                          ? 'bg-stone-900 text-white border-stone-900'
+                          : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-50'
                       }`}
                     >
-                      Polish My Rough Notes
+                      Polish My Notes
                     </button>
                   </div>
 
-                  {/* Dishes Context indicator */}
-                  <div className="text-[11px] text-slate-600 flex items-center gap-1.5 bg-white/70 p-2 rounded-lg border border-amber-200/60">
-                    <Utensils className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <div className="text-[11px] text-stone-600 flex items-center gap-1.5 bg-white p-2 rounded-lg border border-[#E7E0D6]">
+                    <Utensils className="w-3.5 h-3.5 text-amber-800 shrink-0" />
                     <span className="truncate">
-                      Personalized with your dishes: <strong>{orderedDishesList.slice(0, 3).join(', ')}</strong>
+                      Dishes: <strong>{orderedDishesList.slice(0, 3).join(', ')}</strong>
                     </span>
                   </div>
 
-                  {/* Tone / Style Options */}
                   <div className="flex items-center gap-1.5 overflow-x-auto text-xs pb-1">
-                    <span className="text-[10px] uppercase font-bold text-slate-500 mr-1 shrink-0">
+                    <span className="text-[10px] uppercase font-bold text-stone-500 mr-1 shrink-0">
                       Tone:
                     </span>
                     {(
                       [
-                        { id: 'warm', label: 'Warm & Natural' },
-                        { id: 'foodie', label: 'Foodie Details' },
-                        { id: 'crisp', label: 'Short & Crisp' },
-                        { id: 'family', label: 'Family Dinner' },
+                        { id: 'warm', label: 'Warm' },
+                        { id: 'foodie', label: 'Detailed' },
+                        { id: 'crisp', label: 'Concise' },
+                        { id: 'family', label: 'Family' },
                       ] as const
                     ).map(st => (
                       <button
                         key={st.id}
                         type="button"
                         onClick={() => setAiStyle(st.id)}
-                        className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors shrink-0 ${
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors shrink-0 ${
                           aiStyle === st.id
-                            ? 'bg-amber-600 text-white font-semibold'
-                            : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                            ? 'bg-amber-800 text-white'
+                            : 'bg-white text-stone-600 border border-stone-200 hover:bg-stone-50'
                         }`}
                       >
                         {st.label}
@@ -361,49 +345,43 @@ export const CustomerReviewModal: React.FC<CustomerReviewModalProps> = ({ isOpen
                     ))}
                   </div>
 
-                  {/* Trigger Generate Button */}
                   <button
                     type="button"
                     onClick={() => handleGenerateAiReview(aiMode)}
                     disabled={isGeneratingAi}
-                    className="w-full py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-xl shadow-xs transition-all flex items-center justify-center gap-2"
+                    className="w-full py-2 bg-stone-900 hover:bg-stone-800 text-white font-semibold text-xs rounded-xl transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
                   >
-                    <Wand2 className="w-3.5 h-3.5" />
                     <span>
                       {isGeneratingAi
-                        ? 'Writing humanized review...'
+                        ? 'Drafting...'
                         : aiMode === 'generate'
-                        ? 'Draft Review with AI'
-                        : 'Enhance My Notes with AI'}
+                        ? 'Create Draft Suggestion'
+                        : 'Polish Existing Notes'}
                     </span>
                   </button>
 
-                  {/* Generated Review Preview with User Permission Acceptance */}
                   {aiGeneratedPreview && (
-                    <div className="bg-white p-3 rounded-xl border border-amber-300 shadow-sm space-y-2 animate-fade-in">
-                      <div className="flex items-center justify-between text-[11px] text-amber-900 font-bold">
-                        <span className="flex items-center gap-1">
-                          <Sparkles className="w-3 h-3 text-amber-600" />
-                          Generated Review Preview:
-                        </span>
-                        <span className="text-[10px] text-slate-400">Human permission required</span>
+                    <div className="bg-white p-3 rounded-xl border border-[#E2D9C9] space-y-2.5 animate-fade-in">
+                      <div className="flex items-center justify-between text-[11px] text-stone-700 font-bold">
+                        <span>Suggested Draft</span>
+                        <span className="text-[10px] font-normal text-stone-400">Edit freely before posting</span>
                       </div>
-                      <p className="text-xs text-slate-800 italic bg-amber-50/50 p-2.5 rounded-lg border border-amber-100 leading-relaxed">
+                      <p className="text-xs text-stone-800 bg-[#FAF7F2] p-2.5 rounded-lg border border-[#E7E0D6] leading-relaxed">
                         "{aiGeneratedPreview}"
                       </p>
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={handleApplyAiReview}
-                          className="flex-1 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-lg transition-colors flex items-center justify-center gap-1.5"
+                          className="flex-1 py-1.5 bg-amber-800 hover:bg-amber-900 text-white text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-1.5"
                         >
-                          <CheckCircle className="w-3.5 h-3.5 text-emerald-400" />
-                          <span>Use This Review</span>
+                          <CheckCircle className="w-3.5 h-3.5" />
+                          <span>Use Draft</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => handleGenerateAiReview(aiMode)}
-                          className="py-1.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg transition-colors flex items-center gap-1"
+                          className="py-1.5 px-3 bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-semibold rounded-lg transition-colors flex items-center gap-1"
                         >
                           <RefreshCw className="w-3 h-3" />
                           <span>Retry</span>
@@ -418,11 +396,11 @@ export const CustomerReviewModal: React.FC<CustomerReviewModalProps> = ({ isOpen
             {/* 4. Review Textarea */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">
-                  Your Review Message
+                <label className="text-xs font-semibold text-stone-700">
+                  Your Review
                 </label>
                 {comment && (
-                  <span className="text-[11px] text-slate-400 font-mono">
+                  <span className="text-[11px] text-stone-400 font-mono">
                     {comment.length} chars
                   </span>
                 )}
@@ -430,26 +408,24 @@ export const CustomerReviewModal: React.FC<CustomerReviewModalProps> = ({ isOpen
               <textarea
                 value={comment}
                 onChange={e => setComment(e.target.value)}
-                placeholder="Write your thoughts or use the AI Assistant above to draft a review based on your meal..."
+                placeholder="Share what stood out from your meal..."
                 rows={4}
-                className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 transition-colors leading-relaxed"
+                className="w-full p-3 bg-[#FAF7F2] border border-[#E2D9C9] rounded-xl text-xs sm:text-sm text-stone-900 focus:bg-white focus:outline-none focus:border-amber-700 transition-colors leading-relaxed"
                 required
               />
             </div>
 
-            {/* User Control & Permission Notice */}
-            <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-              <span>You have full control to edit or adjust your review before publishing.</span>
+            <div className="flex items-center gap-1.5 text-[11px] text-stone-500">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+              <span>You can edit your review anytime before publishing.</span>
             </div>
 
-            {/* Submit Button */}
             <button
               type="submit"
-              className="w-full py-3.5 px-4 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs sm:text-sm font-bold shadow-md transition-all active:scale-[0.99] flex items-center justify-center gap-2"
+              className="w-full py-3.5 px-4 bg-stone-900 hover:bg-stone-800 text-white rounded-xl text-xs sm:text-sm font-bold transition-colors flex items-center justify-center gap-2"
             >
               <MessageSquare className="w-4 h-4 text-amber-400" />
-              <span>Publish Verified Review</span>
+              <span>Publish Review</span>
             </button>
           </form>
         )}

@@ -12,7 +12,6 @@ import {
   LayoutDashboard,
   LogOut,
   ArrowLeft,
-  ShieldCheck,
   User,
 } from 'lucide-react';
 import { RESTAURANT_INFO } from '../../data/seedData';
@@ -58,41 +57,39 @@ export const StaffPortalContainer: React.FC<StaffPortalContainerProps> = ({ init
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
+    <div className="min-h-screen bg-stone-950 text-stone-100 flex flex-col font-sans">
       {/* Staff Master Header */}
-      <header className="sticky top-0 z-40 bg-slate-900/90 backdrop-blur-md border-b border-slate-800">
+      <header className="sticky top-0 z-40 bg-stone-900/95 backdrop-blur-sm border-b border-stone-800">
         <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          {/* Left: Brand & Return to Customer button */}
+          {/* Left: Brand & Return to Customer */}
           <div className="flex items-center gap-3">
             <button
               onClick={handleExitToCustomer}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold transition-colors"
-              title="Return to Customer Dining View"
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-stone-800 hover:bg-stone-700 text-stone-200 rounded-xl text-xs font-semibold transition-colors"
+              title="Return to Customer Menu"
             >
               <ArrowLeft className="w-3.5 h-3.5 text-amber-400" />
-              <span>Customer View</span>
+              <span>Guest Menu</span>
             </button>
 
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-sm sm:text-base text-white tracking-tight">
-                  {RESTAURANT_INFO.name}
-                </span>
-                <span className="text-[10px] uppercase font-bold tracking-widest bg-amber-500/20 text-amber-300 border border-amber-500/30 px-2 py-0.5 rounded-md">
-                  Staff Operations
-                </span>
-              </div>
+            <div className="flex items-center gap-2">
+              <span className="font-display text-xl text-white tracking-tight">
+                {RESTAURANT_INFO.name}
+              </span>
+              <span className="text-[10px] uppercase font-mono font-bold tracking-wider bg-stone-800 text-amber-300 border border-stone-700 px-2 py-0.5 rounded-md">
+                Operations
+              </span>
             </div>
           </div>
 
-          {/* Center: Role Switcher Tabs (Mobile Horizontal Scrollable) */}
-          <nav className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs font-semibold overflow-x-auto max-w-full scrollbar-none shrink-0">
+          {/* Center: Role Switcher Tabs */}
+          <nav className="flex items-center gap-1 bg-stone-950 p-1 rounded-xl border border-stone-800 text-xs font-semibold overflow-x-auto max-w-full no-scrollbar shrink-0">
             <button
               onClick={() => handleRoleChange('waiter')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors ${
                 currentRoleView === 'waiter'
-                  ? 'bg-amber-500 text-slate-950 shadow-sm'
-                  : 'text-slate-400 hover:text-white'
+                  ? 'bg-amber-600 text-white'
+                  : 'text-stone-400 hover:text-white'
               }`}
             >
               <Bell className="w-3.5 h-3.5" />
@@ -101,8 +98,8 @@ export const StaffPortalContainer: React.FC<StaffPortalContainerProps> = ({ init
                 <span
                   className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
                     currentRoleView === 'waiter'
-                      ? 'bg-slate-950 text-amber-400'
-                      : 'bg-amber-500 text-slate-950 animate-pulse'
+                      ? 'bg-stone-950 text-amber-300'
+                      : 'bg-amber-600 text-white'
                   }`}
                 >
                   {pendingWaiterCount}
@@ -112,10 +109,10 @@ export const StaffPortalContainer: React.FC<StaffPortalContainerProps> = ({ init
 
             <button
               onClick={() => handleRoleChange('kitchen')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors ${
                 currentRoleView === 'kitchen'
-                  ? 'bg-indigo-600 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-white'
+                  ? 'bg-teal-600 text-white'
+                  : 'text-stone-400 hover:text-white'
               }`}
             >
               <ChefHat className="w-3.5 h-3.5" />
@@ -124,8 +121,8 @@ export const StaffPortalContainer: React.FC<StaffPortalContainerProps> = ({ init
                 <span
                   className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
                     currentRoleView === 'kitchen'
-                      ? 'bg-white text-indigo-700'
-                      : 'bg-indigo-500 text-white'
+                      ? 'bg-white text-teal-800'
+                      : 'bg-teal-600/30 text-teal-300'
                   }`}
                 >
                   {kitchenCount}
@@ -135,10 +132,10 @@ export const StaffPortalContainer: React.FC<StaffPortalContainerProps> = ({ init
 
             <button
               onClick={() => handleRoleChange('cashier')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors ${
                 currentRoleView === 'cashier'
-                  ? 'bg-emerald-600 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-white'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-stone-400 hover:text-white'
               }`}
             >
               <Receipt className="w-3.5 h-3.5" />
@@ -148,7 +145,7 @@ export const StaffPortalContainer: React.FC<StaffPortalContainerProps> = ({ init
                   className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
                     currentRoleView === 'cashier'
                       ? 'bg-white text-emerald-800'
-                      : 'bg-emerald-500/20 text-emerald-400'
+                      : 'bg-emerald-600/25 text-emerald-300'
                   }`}
                 >
                   {unpaidCount}
@@ -158,10 +155,10 @@ export const StaffPortalContainer: React.FC<StaffPortalContainerProps> = ({ init
 
             <button
               onClick={() => handleRoleChange('manager')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors ${
                 currentRoleView === 'manager'
-                  ? 'bg-purple-600 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-white'
+                  ? 'bg-stone-100 text-stone-950'
+                  : 'text-stone-400 hover:text-white'
               }`}
             >
               <LayoutDashboard className="w-3.5 h-3.5" />
@@ -171,15 +168,15 @@ export const StaffPortalContainer: React.FC<StaffPortalContainerProps> = ({ init
 
           {/* Right: Active Staff User & Exit */}
           <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1.5 px-2.5 py-1 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-300">
+            <div className="flex items-center gap-1.5 px-2.5 py-1 bg-stone-950 border border-stone-800 rounded-lg text-xs text-stone-300">
               <User className="w-3.5 h-3.5 text-amber-400" />
               <span className="font-semibold text-white">{activeStaff?.name || 'Staff Member'}</span>
-              <span className="text-[10px] text-slate-500 capitalize">({activeStaff?.role})</span>
+              <span className="text-[10px] text-stone-500 capitalize">({activeStaff?.role})</span>
             </div>
 
             <button
               onClick={logoutStaff}
-              className="p-1.5 bg-slate-800 hover:bg-rose-950 hover:text-rose-300 text-slate-400 rounded-lg transition-colors"
+              className="p-1.5 bg-stone-800 hover:bg-rose-950 hover:text-rose-300 text-stone-400 rounded-lg transition-colors"
               title="Lock & Exit Staff Portal"
             >
               <LogOut className="w-4 h-4" />

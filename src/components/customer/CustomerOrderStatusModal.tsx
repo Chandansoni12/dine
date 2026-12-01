@@ -7,12 +7,12 @@ import {
   AlertTriangle,
   ChefHat,
   Utensils,
-  Receipt,
   Star,
   RefreshCw,
   Award,
   Bell,
   Droplet,
+  Receipt,
   Check,
 } from 'lucide-react';
 import { ServiceRequestType } from '../../types/restaurant';
@@ -30,14 +30,14 @@ export const CustomerOrderStatusModal: React.FC<CustomerOrderStatusModalProps> =
   onOpenReview,
   onOpenLoyalty,
 }) => {
-  const { currentTable, getCustomerActiveOrder, orders, requestService } = useRestaurant();
+  const { currentTable, getCustomerActiveOrder, requestService } = useRestaurant();
   const activeOrder = getCustomerActiveOrder();
   const [serviceFeedback, setServiceFeedback] = useState<string | null>(null);
 
   const handleCallService = async (type: ServiceRequestType, label: string) => {
     const success = await requestService(type);
     if (success) {
-      setServiceFeedback(`${label} sent for Table ${currentTable}!`);
+      setServiceFeedback(`${label} sent for Table ${currentTable}`);
       setTimeout(() => setServiceFeedback(null), 3000);
     }
   };
@@ -46,34 +46,32 @@ export const CustomerOrderStatusModal: React.FC<CustomerOrderStatusModalProps> =
 
   if (!activeOrder) {
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-fade-in">
-        <div className="relative w-full max-w-md bg-white rounded-3xl p-6 text-center shadow-2xl">
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-950/60 backdrop-blur-xs animate-fade-in">
+        <div className="relative w-full max-w-md bg-white rounded-2xl border border-[#E7E0D6] p-6 text-center shadow-xl">
           <button
             onClick={onClose}
-            className="absolute top-4 right-4 text-slate-400 hover:text-slate-600"
+            className="absolute top-4 right-4 text-stone-400 hover:text-stone-700"
           >
             <X className="w-5 h-5" />
           </button>
-          <div className="w-12 h-12 mx-auto mb-3 bg-slate-100 rounded-full flex items-center justify-center text-slate-400">
+          <div className="w-12 h-12 mx-auto mb-3 bg-[#FAF7F2] border border-[#E7E0D6] rounded-full flex items-center justify-center text-stone-400">
             <Clock className="w-6 h-6" />
           </div>
-          <h3 className="text-base font-bold text-slate-900">No Active Order for Table {currentTable}</h3>
-          <p className="text-xs text-slate-500 mt-1">
-            Browse our menu and submit an order request to track its live status.
+          <h3 className="text-base font-bold text-stone-900">No Active Order for Table {currentTable}</h3>
+          <p className="text-xs text-stone-500 mt-1">
+            Browse the menu and submit an order request to follow live kitchen progress.
           </p>
         </div>
       </div>
     );
   }
 
-  const { orderStatus, paymentStatus, waiterAction, kitchenAction, items, totalPaise, id } =
-    activeOrder;
+  const { orderStatus, paymentStatus, waiterAction, items, totalPaise, id } = activeOrder;
 
-  // Compute stage steps
   const steps = [
     {
       title: 'Order Requested',
-      description: 'Dine-in Order Placed',
+      description: 'Submitted from Table ' + currentTable,
       isCompleted: true,
       isActive: orderStatus === 'WAITING_FOR_WAITER',
     },
@@ -81,7 +79,7 @@ export const CustomerOrderStatusModal: React.FC<CustomerOrderStatusModalProps> =
       title: 'Waiter Verification',
       description:
         orderStatus === 'WAITING_FOR_WAITER'
-          ? 'Floor waiter is physically verifying Table ' + currentTable
+          ? 'Floor waiter is confirming Table ' + currentTable
           : waiterAction
           ? `Verified by ${waiterAction.staffName}`
           : 'Pending verification',
@@ -96,185 +94,181 @@ export const CustomerOrderStatusModal: React.FC<CustomerOrderStatusModalProps> =
       title: 'Kitchen Preparation',
       description:
         orderStatus === 'PREPARING'
-          ? 'Chef is cooking your order'
+          ? 'Kitchen is preparing your dishes'
           : orderStatus === 'CONFIRMED'
-          ? 'Ticket accepted by kitchen'
-          : 'Waiting for waiter gate',
+          ? 'Ticket received by kitchen'
+          : 'Waiting for floor confirmation',
       isCompleted: orderStatus === 'READY' || orderStatus === 'SERVED',
       isActive: orderStatus === 'CONFIRMED' || orderStatus === 'PREPARING',
     },
     {
       title: 'Ready & Serving',
-      description: orderStatus === 'SERVED' ? 'Delivered to Table' : 'Plated at kitchen pass',
+      description: orderStatus === 'SERVED' ? 'Delivered to Table ' + currentTable : 'Plated at kitchen pass',
       isCompleted: orderStatus === 'SERVED',
       isActive: orderStatus === 'READY',
     },
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/70 backdrop-blur-sm animate-fade-in">
-      <div className="relative w-full max-w-md bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden max-h-[94vh] flex flex-col">
-        {/* Mobile sheet handle */}
-        <div className="w-10 h-1 bg-slate-600/40 rounded-full mx-auto mt-2 sm:hidden shrink-0" />
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-stone-950/60 backdrop-blur-xs animate-fade-in">
+      <div className="relative w-full max-w-md bg-[#FAF7F2] rounded-t-3xl sm:rounded-2xl border border-[#E7E0D6] shadow-xl overflow-hidden max-h-[94vh] flex flex-col">
+        <div className="w-10 h-1 bg-stone-400/50 rounded-full mx-auto mt-2 sm:hidden shrink-0" />
 
         {/* Header */}
-        <div className="p-5 bg-slate-900 text-white flex items-center justify-between shrink-0">
+        <div className="p-5 bg-stone-900 text-white flex items-center justify-between shrink-0">
           <div>
             <div className="flex items-center gap-2">
               <span className="font-mono text-xs uppercase tracking-wider text-amber-400 font-bold">
                 Order #{id}
               </span>
-              <span className="text-xs bg-white/10 px-2 py-0.5 rounded text-slate-200">
+              <span className="text-[11px] font-mono bg-stone-800 px-2 py-0.5 rounded text-stone-200">
                 Table {currentTable}
               </span>
             </div>
-            <h3 className="text-lg font-bold tracking-tight mt-0.5">Live Order Tracker</h3>
+            <h3 className="font-display text-2xl tracking-tight mt-0.5">Live Order Tracker</h3>
           </div>
 
           <button
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors"
+            className="w-8 h-8 rounded-full bg-stone-800 hover:bg-stone-700 text-white flex items-center justify-center transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Current State Status Banner */}
+        {/* Status Banner */}
         <div
           className={`p-4 border-b flex items-center justify-between ${
             orderStatus === 'WAITING_FOR_WAITER'
-              ? 'bg-amber-50 border-amber-200 text-amber-900'
+              ? 'bg-amber-50 border-amber-200 text-amber-950'
               : orderStatus === 'CONFIRMED' || orderStatus === 'PREPARING'
-              ? 'bg-indigo-50 border-indigo-200 text-indigo-900'
-              : orderStatus === 'READY'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-              : orderStatus === 'SERVED'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-              : 'bg-rose-50 border-rose-200 text-rose-900'
+              ? 'bg-teal-50 border-teal-200 text-teal-950'
+              : orderStatus === 'READY' || orderStatus === 'SERVED'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+              : 'bg-rose-50 border-rose-200 text-rose-950'
           }`}
         >
-          <div className="flex items-center gap-2.5">
-            {orderStatus === 'WAITING_FOR_WAITER' && (
-              <Clock className="w-5 h-5 text-amber-600 animate-spin" />
-            )}
-            {orderStatus === 'CONFIRMED' && <CheckCircle className="w-5 h-5 text-indigo-600" />}
-            {orderStatus === 'PREPARING' && <ChefHat className="w-5 h-5 text-indigo-600 animate-bounce" />}
-            {orderStatus === 'READY' && <Utensils className="w-5 h-5 text-emerald-600" />}
-            {orderStatus === 'SERVED' && <CheckCircle className="w-5 h-5 text-emerald-600" />}
-            {orderStatus === 'REJECTED' && <AlertTriangle className="w-5 h-5 text-rose-600" />}
+          <div className="flex items-center gap-3">
+            {orderStatus === 'WAITING_FOR_WAITER' && <Clock className="w-5 h-5 text-amber-700 shrink-0" />}
+            {orderStatus === 'CONFIRMED' && <CheckCircle className="w-5 h-5 text-teal-700 shrink-0" />}
+            {orderStatus === 'PREPARING' && <ChefHat className="w-5 h-5 text-teal-700 shrink-0" />}
+            {orderStatus === 'READY' && <Utensils className="w-5 h-5 text-emerald-700 shrink-0" />}
+            {orderStatus === 'SERVED' && <CheckCircle className="w-5 h-5 text-emerald-700 shrink-0" />}
+            {orderStatus === 'REJECTED' && <AlertTriangle className="w-5 h-5 text-rose-700 shrink-0" />}
 
             <div>
               <div className="text-xs font-bold uppercase tracking-wider">
                 {orderStatus === 'WAITING_FOR_WAITER'
-                  ? 'WAITING FOR WAITER'
+                  ? 'Waiting for Waiter'
                   : orderStatus === 'CONFIRMED'
-                  ? 'CONFIRMED BY WAITER'
+                  ? 'Confirmed by Waiter'
                   : orderStatus === 'PREPARING'
-                  ? 'KITCHEN IS COOKING'
+                  ? 'Kitchen is Cooking'
                   : orderStatus === 'READY'
-                  ? 'FOOD READY AT PASS'
+                  ? 'Ready at Kitchen Pass'
                   : orderStatus === 'SERVED'
-                  ? 'SERVED & DELIVERED'
-                  : 'ORDER CANCELLED'}
+                  ? 'Served to Table'
+                  : 'Order Cancelled'}
               </div>
-              <p className="text-[11px] opacity-80 mt-0.5">
+              <p className="text-[11px] opacity-85 mt-0.5">
                 {orderStatus === 'WAITING_FOR_WAITER'
-                  ? 'A floor waiter will physically visit Table ' + currentTable + ' to verify and approve.'
+                  ? `A server will verify Table ${currentTable} shortly.`
                   : orderStatus === 'PREPARING'
-                  ? 'Items are sizzling in the tandoor and kitchen.'
+                  ? 'Your dishes are being freshly prepared.'
                   : orderStatus === 'READY'
-                  ? 'Waitstaff is bringing fresh hot food to your table.'
+                  ? 'Your server is bringing your food now.'
                   : orderStatus === 'SERVED'
-                  ? 'Enjoy your meal! You can settle your bill with the cashier or online.'
+                  ? 'Enjoy your meal. You can settle the bill at the counter anytime.'
                   : waiterAction?.rejectionReason || 'Please speak with your floor waiter.'}
               </p>
             </div>
           </div>
         </div>
 
-        {/* Scrollable Tracker Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        {/* Scrollable Body */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-4">
           {/* Progress Timeline */}
-          <div className="space-y-4 relative pl-6 before:content-[''] before:absolute before:left-2.5 before:top-2 before:bottom-2 before:w-0.5 before:bg-slate-200">
-            {steps.map((st, i) => (
-              <div key={i} className="relative">
-                <div
-                  className={`absolute -left-6 top-1 w-5 h-5 rounded-full border-2 flex items-center justify-center text-[10px] font-bold ${
-                    st.isCompleted
-                      ? 'bg-emerald-600 border-emerald-600 text-white'
-                      : st.isActive
-                      ? 'bg-amber-500 border-amber-500 text-white animate-pulse'
-                      : 'bg-white border-slate-300 text-slate-400'
-                  }`}
-                >
-                  {st.isCompleted ? '✓' : i + 1}
-                </div>
-                <div>
-                  <h4
-                    className={`text-xs font-bold ${
-                      st.isActive
-                        ? 'text-amber-800'
-                        : st.isCompleted
-                        ? 'text-slate-900'
-                        : 'text-slate-400'
+          <div className="bg-white rounded-2xl p-4 border border-[#E7E0D6]">
+            <div className="space-y-4 relative pl-6 before:content-[''] before:absolute before:left-2.5 before:top-2 before:bottom-2 before:w-0.5 before:bg-stone-200">
+              {steps.map((st, i) => (
+                <div key={i} className="relative">
+                  <div
+                    className={`absolute -left-6 top-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center text-[10px] font-bold ${
+                      st.isCompleted
+                        ? 'bg-emerald-700 border-emerald-700 text-white'
+                        : st.isActive
+                        ? 'bg-amber-700 border-amber-700 text-white'
+                        : 'bg-white border-stone-300 text-stone-400'
                     }`}
                   >
-                    {st.title}
-                  </h4>
-                  <p className="text-[11px] text-slate-500 mt-0.5">{st.description}</p>
+                    {st.isCompleted ? <Check className="w-3 h-3" /> : i + 1}
+                  </div>
+                  <div>
+                    <h4
+                      className={`text-xs font-bold ${
+                        st.isActive
+                          ? 'text-amber-900'
+                          : st.isCompleted
+                          ? 'text-stone-900'
+                          : 'text-stone-400'
+                      }`}
+                    >
+                      {st.title}
+                    </h4>
+                    <p className="text-[11px] text-stone-500 mt-0.5">{st.description}</p>
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
 
-          {/* Ordered Line Items Snapshot */}
-          <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200">
-            <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-2 flex items-center justify-between">
-              <span>Items in Ticket</span>
-              <span className="font-mono text-slate-600">{items.length} items</span>
+          {/* Ordered Line Items */}
+          <div className="bg-white rounded-2xl p-4 border border-[#E7E0D6]">
+            <h4 className="text-xs font-bold text-stone-900 uppercase tracking-wider mb-2 flex items-center justify-between">
+              <span>Ticket Items</span>
+              <span className="font-mono text-stone-500">{items.length} items</span>
             </h4>
-            <div className="divide-y divide-slate-200 text-xs">
+            <div className="divide-y divide-stone-100 text-xs">
               {items.map((it, idx) => (
                 <div key={idx} className="py-2 flex items-start justify-between gap-2">
                   <div>
-                    <span className="font-bold text-slate-800">
+                    <span className="font-bold text-stone-900">
                       {it.quantity}x {it.name}
                     </span>
                     {it.selectedPortion && (
-                      <span className="text-slate-500 text-[11px] ml-1">({it.selectedPortion})</span>
+                      <span className="text-stone-500 text-[11px] ml-1">({it.selectedPortion})</span>
                     )}
                     {it.selectedAddOns.length > 0 && (
-                      <p className="text-[10px] text-slate-500">+ {it.selectedAddOns.join(', ')}</p>
+                      <p className="text-[10px] text-stone-500">+ {it.selectedAddOns.join(', ')}</p>
                     )}
                     {it.notes && (
-                      <p className="text-[10px] italic text-amber-700">Note: {it.notes}</p>
+                      <p className="text-[10px] italic text-amber-800">Note: {it.notes}</p>
                     )}
                   </div>
-                  <span className="font-mono font-medium text-slate-700">
+                  <span className="font-mono font-medium text-stone-800">
                     ₹{(it.totalPricePaise / 100).toFixed(0)}
                   </span>
                 </div>
               ))}
             </div>
 
-            {/* Bill summary */}
-            <div className="pt-3 border-t border-slate-200 flex items-center justify-between font-bold text-xs text-slate-900">
+            <div className="pt-3 border-t border-stone-200 flex items-center justify-between font-bold text-xs text-stone-900">
               <span>Total Bill (Incl. GST)</span>
-              <span className="font-mono text-sm text-slate-900">
+              <span className="font-mono text-sm text-stone-900">
                 ₹{(totalPaise / 100).toFixed(0)}
               </span>
             </div>
           </div>
 
-          {/* Table Assistance / Call Service */}
-          <div className="bg-amber-500/10 border border-amber-300/60 rounded-2xl p-3.5 space-y-2">
+          {/* Table Assistance */}
+          <div className="bg-[#F3ECE1] border border-[#E2D9C9] rounded-2xl p-3.5 space-y-2.5">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-amber-950 flex items-center gap-1.5">
-                <Bell className="w-3.5 h-3.5 text-amber-700" />
+              <span className="text-xs font-bold text-stone-900 flex items-center gap-1.5">
+                <Bell className="w-3.5 h-3.5 text-amber-800" />
                 <span>Need Table Assistance?</span>
               </span>
               {serviceFeedback && (
-                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full flex items-center gap-1">
+                <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full flex items-center gap-1">
                   <Check className="w-3 h-3" />
                   {serviceFeedback}
                 </span>
@@ -283,29 +277,32 @@ export const CustomerOrderStatusModal: React.FC<CustomerOrderStatusModalProps> =
             <div className="grid grid-cols-3 gap-2 text-xs">
               <button
                 onClick={() => handleCallService('waiter', 'Waiter call')}
-                className="p-2 bg-white hover:bg-amber-50 border border-amber-200 rounded-xl font-semibold text-slate-800 flex items-center justify-center gap-1 shadow-xs transition-colors active:scale-95"
+                className="p-2.5 bg-white hover:bg-stone-50 border border-[#E2D9C9] rounded-xl font-semibold text-stone-800 flex items-center justify-center gap-1.5 transition-colors"
               >
-                <span>🙋‍♂️ Waiter</span>
+                <Bell className="w-3.5 h-3.5 text-amber-800" />
+                <span>Waiter</span>
               </button>
               <button
                 onClick={() => handleCallService('water', 'Water request')}
-                className="p-2 bg-white hover:bg-amber-50 border border-amber-200 rounded-xl font-semibold text-slate-800 flex items-center justify-center gap-1 shadow-xs transition-colors active:scale-95"
+                className="p-2.5 bg-white hover:bg-stone-50 border border-[#E2D9C9] rounded-xl font-semibold text-stone-800 flex items-center justify-center gap-1.5 transition-colors"
               >
-                <span>💧 Water</span>
+                <Droplet className="w-3.5 h-3.5 text-sky-700" />
+                <span>Water</span>
               </button>
               <button
                 onClick={() => handleCallService('bill', 'Bill request')}
-                className="p-2 bg-white hover:bg-amber-50 border border-amber-200 rounded-xl font-semibold text-slate-800 flex items-center justify-center gap-1 shadow-xs transition-colors active:scale-95"
+                className="p-2.5 bg-white hover:bg-stone-50 border border-[#E2D9C9] rounded-xl font-semibold text-stone-800 flex items-center justify-center gap-1.5 transition-colors"
               >
-                <span>🧾 Bill</span>
+                <Receipt className="w-3.5 h-3.5 text-emerald-700" />
+                <span>Bill</span>
               </button>
             </div>
           </div>
 
           {/* Payment & Stamp Status */}
-          <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 flex items-center justify-between">
+          <div className="p-3.5 bg-white rounded-2xl border border-[#E7E0D6] flex items-center justify-between">
             <div>
-              <span className="text-[11px] uppercase tracking-wider font-semibold text-slate-500">
+              <span className="text-[11px] uppercase tracking-wider font-semibold text-stone-500">
                 Payment Status
               </span>
               <div className="flex items-center gap-2 mt-0.5">
@@ -313,62 +310,59 @@ export const CustomerOrderStatusModal: React.FC<CustomerOrderStatusModalProps> =
                   className={`text-xs font-bold px-2 py-0.5 rounded ${
                     paymentStatus === 'PAID'
                       ? 'bg-emerald-100 text-emerald-800'
-                      : 'bg-amber-100 text-amber-800'
+                      : 'bg-amber-100 text-amber-900'
                   }`}
                 >
                   {paymentStatus}
                 </span>
                 {paymentStatus === 'PAID' && (
-                  <span className="text-xs text-slate-500">
-                    via {activeOrder.paymentMethod}
-                  </span>
+                  <span className="text-xs text-stone-500">via {activeOrder.paymentMethod}</span>
                 )}
               </div>
             </div>
 
             {paymentStatus === 'PAID' ? (
               <div className="text-right">
-                <span className="text-[11px] text-emerald-600 font-semibold flex items-center gap-1 justify-end">
+                <span className="text-[11px] text-emerald-700 font-semibold flex items-center gap-1 justify-end">
                   <Award className="w-3.5 h-3.5" />
                   Stamp Awarded
                 </span>
                 <button
                   onClick={onOpenLoyalty}
-                  className="text-xs text-amber-700 font-bold hover:underline"
+                  className="text-xs text-amber-800 font-bold hover:underline"
                 >
                   View Wallet →
                 </button>
               </div>
             ) : (
               <div className="text-right">
-                <span className="text-[11px] text-slate-500 block">Settle at counter</span>
-                <span className="text-xs font-semibold text-slate-700">Cash / UPI / Card</span>
+                <span className="text-[11px] text-stone-500 block">Settle at counter</span>
+                <span className="text-xs font-semibold text-stone-800">Cash / UPI / Card</span>
               </div>
             )}
           </div>
         </div>
 
         {/* Footer Actions */}
-        <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3 shrink-0">
+        <div className="p-4 bg-white border-t border-[#E7E0D6] flex items-center justify-between gap-3 shrink-0">
           <button
             onClick={() => window.location.reload()}
-            className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 transition-colors"
+            className="flex items-center gap-1.5 px-3 py-2 bg-[#FAF7F2] hover:bg-stone-100 border border-[#E2D9C9] rounded-xl text-xs font-semibold text-stone-700 transition-colors"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>Refresh</span>
           </button>
 
-          {/* Leave a review button if order is served or paid */}
           {(orderStatus === 'SERVED' || paymentStatus === 'PAID') && (
             <button
               onClick={() => {
                 onClose();
                 onOpenReview();
               }}
-              className="flex-1 flex items-center justify-center gap-1.5 px-4 py-2.5 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-bold shadow-xs transition-colors"
+              className="flex-1 flex items-center justify-center gap-1.5 px-4 py-2.5 bg-stone-900 hover:bg-stone-800 text-white rounded-xl text-xs font-bold transition-colors"
             >
-              <Star className="w-3.5 h-3.5 fill-white" />
-              <span>{activeOrder.review ? 'View Your Review' : 'Rate Your Dining Experience'}</span>
+              <Star className="w-3.5 h-3.5 text-amber-400 fill-amber-400" />
+              <span>{activeOrder.review ? 'View Your Review' : 'Rate Your Meal'}</span>
             </button>
           )}
         </div>
