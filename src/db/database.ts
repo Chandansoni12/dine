@@ -3,42 +3,44 @@ import {
   MenuItem,
   RestaurantOrder,
   CustomerLoyalty,
+  CustomerProfile,
   ServiceRequest,
 } from '../types/restaurant';
-import {
-  INITIAL_MENU_ITEMS,
-  INITIAL_ORDERS,
-  RESTAURANT_INFO,
-} from '../data/seedData';
+import { INITIAL_MENU_ITEMS } from '../data/seedData';
+import { SEED_SERVER_ORDERS, SEED_LOYALTY_ACCOUNTS } from './seedServer';
 
 let pool: Pool | null = null;
 let isConnected = false;
 
-// In-memory fallback stores when DATABASE_URL is not provided (e.g. offline dev)
-let memoryOrders: RestaurantOrder[] = [...INITIAL_ORDERS];
+// In-memory fallback stores when DATABASE_URL is not provided
+let memoryOrders: RestaurantOrder[] = [...SEED_SERVER_ORDERS];
 let memoryMenuItems: MenuItem[] = [...INITIAL_MENU_ITEMS];
 let memoryServiceRequests: ServiceRequest[] = [];
-let memoryLoyaltyAccounts: Record<string, CustomerLoyalty> = {
+let memoryLoyaltyAccounts: Record<string, CustomerLoyalty> = { ...SEED_LOYALTY_ACCOUNTS };
+let memoryCustomers: Record<string, CustomerProfile> = {
   '+91 98201 12345': {
     phone: '+91 98201 12345',
-    stampsCount: 4,
-    threshold: RESTAURANT_INFO.stampTarget,
-    rewardTitle: RESTAURANT_INFO.stampReward,
-    history: [
-      { orderId: 'R1020', date: '2026-10-24', stampsDelta: 1, note: 'Dinner Order (₹540)' },
-      { orderId: 'R1025', date: '2026-10-27', stampsDelta: 1, note: 'Lunch Order (₹390)' },
-      { orderId: 'R1029', date: '2026-10-31', stampsDelta: 1, note: 'Family Platter (₹820)' },
-      { orderId: 'R1030', date: '2026-11-02', stampsDelta: 1, note: 'Bistro Special (₹460)' },
-    ],
+    name: 'Amit Verma',
+    email: 'amit.verma@example.com',
+    deviceIds: [],
+    lastTable: '04',
+    lastSeenAt: new Date(Date.now() - 3600 * 1000).toISOString(),
+  },
+  '+91 97110 54321': {
+    phone: '+91 97110 54321',
+    name: 'Neha Kapoor',
+    email: 'neha.kapoor@example.com',
+    deviceIds: [],
+    lastTable: '06',
+    lastSeenAt: new Date(Date.now() - 14 * 60 * 1000).toISOString(),
   },
   '+91 99887 76655': {
     phone: '+91 99887 76655',
-    stampsCount: 6,
-    threshold: RESTAURANT_INFO.stampTarget,
-    rewardTitle: RESTAURANT_INFO.stampReward,
-    history: [
-      { orderId: 'R1035', date: '2026-11-03', stampsDelta: 1, note: 'Tandoor Delight (₹630)' },
-    ],
+    name: 'Kunal Sen',
+    email: 'kunal.sen@example.com',
+    deviceIds: [],
+    lastTable: '02',
+    lastSeenAt: new Date(Date.now() - 48 * 60 * 1000).toISOString(),
   },
 };
 
@@ -116,6 +118,15 @@ export async function initDatabase(): Promise<boolean> {
         status TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS customers (
+        phone TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        email TEXT,
+        device_ids JSONB NOT NULL DEFAULT '[]',
+        last_table TEXT,
+        last_seen_at TEXT NOT NULL
+      );
+
       ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_email TEXT;
     `);
 
@@ -148,7 +159,7 @@ export async function initDatabase(): Promise<boolean> {
     const orderCountRes = await client.query('SELECT COUNT(*) FROM orders');
     if (parseInt(orderCountRes.rows[0].count, 10) === 0) {
       console.log('Seeding initial demonstration orders into PostgreSQL...');
-      for (const order of INITIAL_ORDERS) {
+      for (const order of SEED_SERVER_ORDERS) {
         await client.query(
           `INSERT INTO orders (id, table_number, customer_phone, customer_name, items, subtotal_paise, tax_paise, total_paise, order_status, payment_status, payment_method, created_at, waiter_action, kitchen_action, cashier_action, stamp_awarded, review)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) ON CONFLICT (id) DO NOTHING`,
@@ -491,7 +502,7 @@ export async function dbResolveServiceRequest(id: string): Promise<void> {
 }
 
 export async function dbResetDemo(): Promise<void> {
-  memoryOrders = [...INITIAL_ORDERS];
+  memoryOrders = [...SEED_SERVER_ORDERS];
   memoryMenuItems = [...INITIAL_MENU_ITEMS];
   memoryServiceRequests = [];
 
@@ -499,7 +510,7 @@ export async function dbResetDemo(): Promise<void> {
     try {
       await pool.query('DELETE FROM orders');
       await pool.query('DELETE FROM service_requests');
-      for (const order of INITIAL_ORDERS) {
+      for (const order of SEED_SERVER_ORDERS) {
         await dbSaveOrder(order);
       }
       for (const item of INITIAL_MENU_ITEMS) {
@@ -509,6 +520,108 @@ export async function dbResetDemo(): Promise<void> {
       console.error('dbResetDemo error:', err);
     }
   }
+}
+
+// -------------------------------------------------------------
+// Customer Recall & Profile Persistence (Phone + Device ID)
+// -------------------------------------------------------------
+
+export async function dbGetCustomerByPhone(phone: string): Promise<CustomerProfile | null> {
+  if (!phone) return null;
+  if (pool && isConnected) {
+    try {
+      const res = await pool.query('SELECT * FROM customers WHERE phone = $1', [phone]);
+      if (res.rows.length > 0) {
+        const r = res.rows[0];
+        return {
+          phone: r.phone,
+          name: r.name,
+          email: r.email || undefined,
+          deviceIds: Array.isArray(r.device_ids) ? r.device_ids : JSON.parse(r.device_ids || '[]'),
+          lastTable: r.last_table || undefined,
+          lastSeenAt: r.last_seen_at,
+        };
+      }
+    } catch {
+      // fallback
+    }
+  }
+  return memoryCustomers[phone] || null;
+}
+
+export async function dbGetCustomerByDeviceId(deviceId: string): Promise<CustomerProfile | null> {
+  if (!deviceId) return null;
+  if (pool && isConnected) {
+    try {
+      const res = await pool.query(
+        'SELECT * FROM customers WHERE device_ids @> $1::jsonb ORDER BY last_seen_at DESC LIMIT 1',
+        [JSON.stringify([deviceId])]
+      );
+      if (res.rows.length > 0) {
+        const r = res.rows[0];
+        return {
+          phone: r.phone,
+          name: r.name,
+          email: r.email || undefined,
+          deviceIds: Array.isArray(r.device_ids) ? r.device_ids : JSON.parse(r.device_ids || '[]'),
+          lastTable: r.last_table || undefined,
+          lastSeenAt: r.last_seen_at,
+        };
+      }
+    } catch {
+      // fallback
+    }
+  }
+  const found = Object.values(memoryCustomers).find(c => c.deviceIds.includes(deviceId));
+  return found || null;
+}
+
+export async function dbUpsertCustomer(profile: CustomerProfile): Promise<CustomerProfile> {
+  memoryCustomers[profile.phone] = profile;
+  if (pool && isConnected) {
+    try {
+      await pool.query(
+        `INSERT INTO customers (phone, name, email, device_ids, last_table, last_seen_at)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (phone) DO UPDATE SET
+           name = EXCLUDED.name,
+           email = COALESCE(NULLIF(EXCLUDED.email, ''), customers.email),
+           device_ids = EXCLUDED.device_ids,
+           last_table = COALESCE(EXCLUDED.last_table, customers.last_table),
+           last_seen_at = EXCLUDED.last_seen_at`,
+        [
+          profile.phone,
+          profile.name,
+          profile.email || '',
+          JSON.stringify(profile.deviceIds || []),
+          profile.lastTable || null,
+          profile.lastSeenAt,
+        ]
+      );
+    } catch (err) {
+      console.error('dbUpsertCustomer error:', err);
+    }
+  }
+  return profile;
+}
+
+export async function dbGetAllCustomers(): Promise<CustomerProfile[]> {
+  if (pool && isConnected) {
+    try {
+      const res = await pool.query('SELECT * FROM customers ORDER BY last_seen_at DESC LIMIT 100');
+      return res.rows.map(r => ({
+        phone: r.phone,
+        name: r.name,
+        email: r.email || undefined,
+        deviceIds: Array.isArray(r.device_ids) ? r.device_ids : JSON.parse(r.device_ids || '[]'),
+        lastTable: r.last_table || undefined,
+        lastSeenAt: r.last_seen_at,
+      }));
+    } catch {
+      // fallback
+    }
+  }
+  return Object.values(memoryCustomers).sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
 }
 
 export interface DbDiagnostics {

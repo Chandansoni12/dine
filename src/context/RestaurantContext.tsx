@@ -4,21 +4,22 @@ import {
   RestaurantOrder,
   CustomerSession,
   CustomerLoyalty,
+  CustomerProfile,
   StaffUser,
   StaffRole,
   OrderItem,
   PaymentMethod,
   ServiceRequest,
   ServiceRequestType,
+  ScannedMenuDraft,
 } from '../types/restaurant';
 import {
   INITIAL_MENU_ITEMS,
-  INITIAL_ORDERS,
   STAFF_USERS,
   RESTAURANT_INFO,
 } from '../data/seedData';
+import { getOrCreateDeviceId, normalizePhoneNumber } from '../utils/validation';
 
-// Web Audio synthesizer for tactile auditory alerts (no external audio assets required)
 export const playNotificationSound = (type: 'alert' | 'success' | 'ready') => {
   try {
     const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
@@ -26,30 +27,24 @@ export const playNotificationSound = (type: 'alert' | 'success' | 'ready') => {
     const ctx = new AudioContextClass();
 
     if (type === 'alert') {
-      // Crisp 2-tone chime for incoming waiter floor requests
       const osc1 = ctx.createOscillator();
-      const osc2 = ctx.createOscillator();
       const gain = ctx.createGain();
-
       osc1.type = 'sine';
-      osc1.frequency.setValueAtTime(587.33, ctx.currentTime); // D5
-      osc1.frequency.setValueAtTime(880, ctx.currentTime + 0.12); // A5
-
+      osc1.frequency.setValueAtTime(587.33, ctx.currentTime);
+      osc1.frequency.setValueAtTime(880, ctx.currentTime + 0.12);
       gain.gain.setValueAtTime(0.15, ctx.currentTime);
       gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
-
       osc1.connect(gain);
       gain.connect(ctx.destination);
       osc1.start();
       osc1.stop(ctx.currentTime + 0.4);
     } else if (type === 'ready') {
-      // Pleasant kitchen pass chime
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'triangle';
-      osc.frequency.setValueAtTime(523.25, ctx.currentTime); // C5
-      osc.frequency.setValueAtTime(659.25, ctx.currentTime + 0.1); // E5
-      osc.frequency.setValueAtTime(783.99, ctx.currentTime + 0.2); // G5
+      osc.frequency.setValueAtTime(523.25, ctx.currentTime);
+      osc.frequency.setValueAtTime(659.25, ctx.currentTime + 0.1);
+      osc.frequency.setValueAtTime(783.99, ctx.currentTime + 0.2);
       gain.gain.setValueAtTime(0.2, ctx.currentTime);
       gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.5);
       osc.connect(gain);
@@ -57,7 +52,6 @@ export const playNotificationSound = (type: 'alert' | 'success' | 'ready') => {
       osc.start();
       osc.stop(ctx.currentTime + 0.5);
     } else {
-      // Quick confirmation tick
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
@@ -70,33 +64,48 @@ export const playNotificationSound = (type: 'alert' | 'success' | 'ready') => {
       osc.stop(ctx.currentTime + 0.15);
     }
   } catch {
-    // Ignore audio permission or autoplay errors silently
+    // ignore audio autoplay restriction
   }
 };
 
+interface RecallResult {
+  found: boolean;
+  profile?: { phone: string; name: string; email?: string };
+  loyalty?: CustomerLoyalty;
+}
+
 interface RestaurantContextType {
-  // Navigation & Session
   currentTable: string;
   setCurrentTable: (table: string) => void;
+  deviceId: string;
   customerSession: CustomerSession | null;
-  loginCustomer: (phone: string, name?: string, email?: string, rememberDevice?: boolean) => void;
+  loginCustomer: (
+    phone: string,
+    name?: string,
+    email?: string,
+    rememberDevice?: boolean
+  ) => Promise<{ ok: boolean; error?: string }>;
+  recallCustomerByPhone: (phone: string) => Promise<RecallResult>;
   logoutCustomer: () => void;
 
-  // Staff Authentication
   activeStaff: StaffUser | null;
-  loginStaffWithPin: (pin: string, preferredRole?: StaffRole) => Promise<{ success: boolean; message: string }>;
+  loginStaffWithPin: (
+    pin: string,
+    preferredRole?: StaffRole,
+    rememberDevice?: boolean
+  ) => Promise<{ success: boolean; message: string }>;
   switchStaffRole: (role: StaffRole) => void;
-  logoutStaff: () => void;
+  exitStaffToGuestView: () => void;
+  logoutStaff: () => Promise<void>;
   isStaffPortalOpen: boolean;
   setIsStaffPortalOpen: (open: boolean) => void;
 
-  // Authoritative Synced State
   menuItems: MenuItem[];
   orders: RestaurantOrder[];
   loyaltyAccounts: Record<string, CustomerLoyalty>;
+  customers: CustomerProfile[];
   serviceRequests: ServiceRequest[];
 
-  // Cart for Customer
   cartItems: OrderItem[];
   addToCart: (item: OrderItem) => void;
   removeFromCart: (index: number) => void;
@@ -106,7 +115,6 @@ interface RestaurantContextType {
   cartTaxPaise: number;
   cartTotalPaise: number;
 
-  // Real-Time Workflow Actions
   submitOrderRequest: (specialNotes?: string) => Promise<RestaurantOrder | null>;
   confirmOrder: (orderId: string, staffId?: string) => Promise<void>;
   rejectOrder: (orderId: string, staffId: string, reason: string) => Promise<void>;
@@ -116,33 +124,37 @@ interface RestaurantContextType {
   recordPayment: (orderId: string, method: PaymentMethod, cashierId?: string) => Promise<void>;
   submitReview: (orderId: string, rating: number, comment: string) => Promise<void>;
 
-  // Customer Service Calls
   requestService: (type: ServiceRequestType) => Promise<boolean>;
   resolveServiceRequest: (id: string) => Promise<void>;
 
-  // Manager & Kitchen Inventory
   toggleMenuItemAvailability: (id: string, isAvailable: boolean) => Promise<void>;
   addMenuItem: (item: Omit<MenuItem, 'id'>) => Promise<boolean>;
+  addMenuItemsBulk: (items: ScannedMenuDraft[]) => Promise<{ ok: boolean; addedCount?: number; error?: string }>;
+  scanMenu: (payload: {
+    imageDataUrl?: string;
+    menuText?: string;
+  }) => Promise<{ items: ScannedMenuDraft[]; source?: string; error?: string }>;
   updateMenuItem: (id: string, updates: Partial<MenuItem>) => Promise<boolean>;
   deleteMenuItem: (id: string) => Promise<boolean>;
 
-  // Queries & Utilities
   getActiveOrderByTable: (table: string) => RestaurantOrder | undefined;
   getCustomerActiveOrder: () => RestaurantOrder | undefined;
   getLoyaltyForPhone: (phone: string) => CustomerLoyalty;
   resetDemoData: () => Promise<void>;
+  refreshBootstrap: () => Promise<void>;
   isRealTimeConnected: boolean;
 }
 
 const RestaurantContext = createContext<RestaurantContextType | undefined>(undefined);
 
 const STORAGE_KEYS = {
-  CUSTOMER: 'qr_dine_customer_session_v3',
-  STAFF: 'qr_dine_active_staff_v3',
+  CUSTOMER: 'qr_dine_customer_session_v4',
+  STAFF: 'qr_dine_active_staff_v4',
 };
 
 export const RestaurantProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // Read initial table from URL query (?table=08) or fallback to '08'
+  const [deviceId] = useState<string>(() => getOrCreateDeviceId());
+
   const [currentTable, setCurrentTableState] = useState<string>(() => {
     try {
       const params = new URLSearchParams(window.location.search);
@@ -152,6 +164,36 @@ export const RestaurantProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return '08';
     }
   });
+
+  const [customerSession, setCustomerSession] = useState<CustomerSession | null>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.CUSTOMER);
+      if (raw) return JSON.parse(raw);
+    } catch {
+      // ignore
+    }
+    return null;
+  });
+
+  const [activeStaff, setActiveStaff] = useState<StaffUser | null>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.STAFF);
+      if (raw) return JSON.parse(raw);
+    } catch {
+      // ignore
+    }
+    return null;
+  });
+
+  const [isStaffPortalOpen, setIsStaffPortalOpen] = useState(false);
+
+  const [orders, setOrders] = useState<RestaurantOrder[]>([]);
+  const [menuItems, setMenuItems] = useState<MenuItem[]>(INITIAL_MENU_ITEMS);
+  const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
+  const [loyaltyAccounts, setLoyaltyAccounts] = useState<Record<string, CustomerLoyalty>>({});
+  const [customers, setCustomers] = useState<CustomerProfile[]>([]);
+  const [isRealTimeConnected, setIsRealTimeConnected] = useState(false);
+  const [cartItems, setCartItems] = useState<OrderItem[]>([]);
 
   const setCurrentTable = (table: string) => {
     const formatted = table.padStart(2, '0');
@@ -166,82 +208,80 @@ export const RestaurantProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
 
-  // Customer session - null by default for first-time visitors
-  const [customerSession, setCustomerSession] = useState<CustomerSession | null>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEYS.CUSTOMER);
-      if (raw) return JSON.parse(raw);
-    } catch {
-      // fallback
+  const getStaffHeaders = useCallback((): Record<string, string> => {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (activeStaff?.token) {
+      headers['x-staff-token'] = activeStaff.token;
     }
-    return null;
-  });
+    return headers;
+  }, [activeStaff?.token]);
 
-  // Staff session
-  const [activeStaff, setActiveStaff] = useState<StaffUser | null>(() => {
+  const fetchBootstrapState = useCallback(async () => {
     try {
-      const raw = localStorage.getItem(STORAGE_KEYS.STAFF);
-      if (raw) return JSON.parse(raw);
+      const headers: Record<string, string> = { 'x-device-id': deviceId };
+      if (activeStaff?.token) {
+        headers['x-staff-token'] = activeStaff.token;
+      }
+      const res = await fetch('/api/bootstrap', { headers });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.orders) setOrders(data.orders);
+      if (data.menuItems) setMenuItems(data.menuItems);
+      if (data.serviceRequests) setServiceRequests(data.serviceRequests);
+      if (data.loyaltyAccounts) {
+        setLoyaltyAccounts(prev => ({ ...prev, ...data.loyaltyAccounts }));
+      }
+      if (data.customers) setCustomers(data.customers);
+
+      // Restore remembered customer session from server device recall if not set locally
+      if (data.rememberedCustomer) {
+        setCustomerSession(prev =>
+          prev || {
+            phone: data.rememberedCustomer.phone,
+            name: data.rememberedCustomer.name,
+            email: data.rememberedCustomer.email || '',
+            deviceId,
+            rememberDevice: true,
+            tableNumber: currentTable,
+            sessionStartedAt: new Date().toISOString(),
+          }
+        );
+      }
     } catch {
-      // fallback
+      // ignore transient startup failure
     }
-    return null;
-  });
+  }, [activeStaff?.token, deviceId, currentTable]);
 
-  const [isStaffPortalOpen, setIsStaffPortalOpen] = useState(false);
+  // Validate remembered staff token on mount
+  useEffect(() => {
+    if (!activeStaff?.token) return;
+    fetch('/api/auth/staff-verify', {
+      headers: { 'x-staff-token': activeStaff.token },
+    })
+      .then(res => {
+        if (!res.ok) {
+          setActiveStaff(null);
+          setIsStaffPortalOpen(false);
+          localStorage.removeItem(STORAGE_KEYS.STAFF);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
-  // Authoritative State
-  const [orders, setOrders] = useState<RestaurantOrder[]>(INITIAL_ORDERS);
-  const [menuItems, setMenuItems] = useState<MenuItem[]>(INITIAL_MENU_ITEMS);
-  const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
-  const [loyaltyAccounts, setLoyaltyAccounts] = useState<Record<string, CustomerLoyalty>>({});
-  const [isRealTimeConnected, setIsRealTimeConnected] = useState(false);
-
-  // Cart for active diner
-  const [cartItems, setCartItems] = useState<OrderItem[]>([]);
-
-  // 1. Initial State Bootstrap from Express Server + Real-time SSE Connection
+  // Bootstrap + SSE Real-Time Sync (re-connects when staff auth state changes)
   useEffect(() => {
     let isMounted = true;
-
-    // Fetch initial snapshot from server with automatic retry for cloud cold-starts
-    const fetchBootstrapState = () => {
-      fetch('/api/bootstrap')
-        .then(res => res.json())
-        .then(data => {
-          if (!isMounted) return;
-          if (data.orders) setOrders(data.orders);
-          if (data.menuItems) setMenuItems(data.menuItems);
-          if (data.serviceRequests) setServiceRequests(data.serviceRequests);
-          if (data.loyaltyAccounts) setLoyaltyAccounts(data.loyaltyAccounts);
-        })
-        .catch(err => {
-          console.warn('Bootstrap fetch retry (server might be waking up):', err);
-          if (isMounted) {
-            setTimeout(fetchBootstrapState, 3500);
-          }
-        });
-    };
-
     fetchBootstrapState();
 
-    // Connect to Server-Sent Events (SSE) for multi-device real-time sync
-    const eventSource = new EventSource('/api/events');
+    const sseUrl = activeStaff?.token
+      ? `/api/events?staffToken=${encodeURIComponent(activeStaff.token)}`
+      : '/api/events';
+    const eventSource = new EventSource(sseUrl);
 
     eventSource.onopen = () => {
       if (isMounted) {
         setIsRealTimeConnected(true);
-        // Refresh state on connection to ensure no events were missed during sleep/reconnect
-        fetch('/api/bootstrap')
-          .then(res => res.json())
-          .then(data => {
-            if (!isMounted) return;
-            if (data.orders) setOrders(data.orders);
-            if (data.menuItems) setMenuItems(data.menuItems);
-            if (data.serviceRequests) setServiceRequests(data.serviceRequests);
-            if (data.loyaltyAccounts) setLoyaltyAccounts(data.loyaltyAccounts);
-          })
-          .catch(() => {});
+        fetchBootstrapState();
       }
     };
 
@@ -249,22 +289,16 @@ export const RestaurantProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (isMounted) setIsRealTimeConnected(false);
     };
 
-    // Listen to real-time events broadcast by server
     eventSource.addEventListener('orders_updated', (e: MessageEvent) => {
       try {
         const payload = JSON.parse(e.data);
         if (payload.orders) {
           setOrders(payload.orders);
-          // Play acoustic cue if a new order request arrived
-          if (payload.newOrder) {
-            playNotificationSound('alert');
-          }
-          if (payload.updatedOrder?.orderStatus === 'READY') {
-            playNotificationSound('ready');
-          }
+          if (payload.newOrder) playNotificationSound('alert');
+          if (payload.updatedOrder?.orderStatus === 'READY') playNotificationSound('ready');
         }
       } catch {
-        // ignore parse error
+        // ignore
       }
     });
 
@@ -282,9 +316,7 @@ export const RestaurantProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         const payload = JSON.parse(e.data);
         if (payload.serviceRequests) {
           setServiceRequests(payload.serviceRequests);
-          if (payload.newCall) {
-            playNotificationSound('alert');
-          }
+          if (payload.newCall) playNotificationSound('alert');
         }
       } catch {
         // ignore
@@ -304,9 +336,9 @@ export const RestaurantProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       isMounted = false;
       eventSource.close();
     };
-  }, []);
+  }, [activeStaff?.token, fetchBootstrapState]);
 
-  // Sync sessions to localStorage
+  // Persist customer session when rememberDevice is enabled
   useEffect(() => {
     try {
       if (customerSession?.rememberDevice) {
@@ -319,9 +351,10 @@ export const RestaurantProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   }, [customerSession]);
 
+  // Persist staff session when rememberDevice is enabled
   useEffect(() => {
     try {
-      if (activeStaff) {
+      if (activeStaff && activeStaff.rememberDevice !== false) {
         localStorage.setItem(STORAGE_KEYS.STAFF, JSON.stringify(activeStaff));
       } else {
         localStorage.removeItem(STORAGE_KEYS.STAFF);
@@ -338,7 +371,8 @@ export const RestaurantProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         p =>
           p.itemId === item.itemId &&
           p.selectedPortion === item.selectedPortion &&
-          JSON.stringify((p.selectedAddOns || []).sort()) === JSON.stringify((item.selectedAddOns || []).sort()) &&
+          JSON.stringify([...(p.selectedAddOns || [])].sort()) ===
+            JSON.stringify([...(item.selectedAddOns || [])].sort()) &&
           (p.notes || '') === (item.notes || '')
       );
       if (existingIdx > -1) {
@@ -367,13 +401,7 @@ export const RestaurantProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
     setCartItems(prev =>
       prev.map((item, idx) =>
-        idx === index
-          ? {
-              ...item,
-              quantity,
-              totalPricePaise: item.itemPricePaise * quantity,
-            }
-          : item
+        idx === index ? { ...item, quantity, totalPricePaise: item.itemPricePaise * quantity } : item
       )
     );
   };
@@ -384,17 +412,81 @@ export const RestaurantProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const cartTaxPaise = Math.round(cartSubtotalPaise * RESTAURANT_INFO.gstRate);
   const cartTotalPaise = cartSubtotalPaise + cartTaxPaise;
 
-  // Customer Auth
-  const loginCustomer = (phone: string, name?: string, email?: string, rememberDevice: boolean = true) => {
-    const session: CustomerSession = {
-      phone,
-      name: name || 'Guest Diner',
-      email: email || '',
-      rememberDevice,
-      tableNumber: currentTable,
-      sessionStartedAt: new Date().toISOString(),
-    };
-    setCustomerSession(session);
+  // Recall customer by phone number (or device)
+  const recallCustomerByPhone = async (phone: string): Promise<RecallResult> => {
+    try {
+      const res = await fetch('/api/customers/recall', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone,
+          deviceId,
+          tableNumber: currentTable,
+          rememberDevice: true,
+        }),
+      });
+      if (!res.ok) return { found: false };
+      const data = await res.json();
+      if (data.found && data.loyalty && data.profile?.phone) {
+        setLoyaltyAccounts(prev => ({ ...prev, [data.profile.phone]: data.loyalty }));
+      }
+      return data;
+    } catch {
+      return { found: false };
+    }
+  };
+
+  const loginCustomer = async (
+    phone: string,
+    name?: string,
+    email?: string,
+    rememberDevice: boolean = true
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const normalizedPhone = normalizePhoneNumber(phone);
+    try {
+      const res = await fetch('/api/customers/checkin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone: normalizedPhone,
+          name,
+          email,
+          deviceId,
+          rememberDevice,
+          tableNumber: currentTable,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        return { ok: false, error: data.error || 'Unable to verify guest details.' };
+      }
+
+      if (data.loyalty && data.profile?.phone) {
+        setLoyaltyAccounts(prev => ({ ...prev, [data.profile.phone]: data.loyalty }));
+      }
+
+      setCustomerSession({
+        phone: data.profile.phone,
+        name: data.profile.name,
+        email: data.profile.email || '',
+        deviceId,
+        rememberDevice,
+        tableNumber: currentTable,
+        sessionStartedAt: new Date().toISOString(),
+      });
+      return { ok: true };
+    } catch {
+      setCustomerSession({
+        phone: normalizedPhone,
+        name: name || 'Guest Diner',
+        email: email || '',
+        deviceId,
+        rememberDevice,
+        tableNumber: currentTable,
+        sessionStartedAt: new Date().toISOString(),
+      });
+      return { ok: true };
+    }
   };
 
   const logoutCustomer = () => {
@@ -402,50 +494,62 @@ export const RestaurantProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     localStorage.removeItem(STORAGE_KEYS.CUSTOMER);
   };
 
-  // Staff Auth (via Server API)
+  // Staff Auth (Server-Verified Only)
   const loginStaffWithPin = async (
     pin: string,
-    preferredRole?: StaffRole
+    preferredRole?: StaffRole,
+    rememberDevice: boolean = true
   ): Promise<{ success: boolean; message: string }> => {
     try {
       const res = await fetch('/api/auth/staff-login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin, preferredRole }),
+        body: JSON.stringify({ pin, preferredRole, rememberDevice }),
       });
       const data = await res.json();
       if (res.ok && data.user) {
-        setActiveStaff(data.user);
-        return { success: true, message: `Welcome, ${data.user.name} (${data.user.role.toUpperCase()})` };
+        setActiveStaff({ ...data.user, rememberDevice });
+        return {
+          success: true,
+          message: `Signed in as ${data.user.name}`,
+        };
       }
-      return { success: false, message: data.message || 'Invalid Staff PIN' };
+      return { success: false, message: data.message || 'Incorrect PIN or passcode.' };
     } catch {
-      // Local fallback
-      const matched = STAFF_USERS.find(s => s.pin === pin && (!preferredRole || s.role === preferredRole));
-      if (matched) {
-        setActiveStaff(matched);
-        return { success: true, message: `Welcome, ${matched.name} (${matched.role.toUpperCase()})` };
-      }
-      return { success: false, message: 'Invalid Staff PIN. Try 1111, 2222, 3333, 4444.' };
+      return { success: false, message: 'Unable to reach authentication server.' };
     }
   };
 
   const switchStaffRole = (role: StaffRole) => {
+    // Only managers may switch across views under their manager session token
+    if (activeStaff?.role === 'manager') {
+      return;
+    }
     const user = STAFF_USERS.find(u => u.role === role);
-    if (user) {
-      setActiveStaff(user);
+    if (user && activeStaff?.role === role) {
+      return;
     }
   };
 
-  const logoutStaff = () => {
-    setActiveStaff(null);
+  const exitStaffToGuestView = () => {
     setIsStaffPortalOpen(false);
   };
 
-  // Submit Order Request to Server API
+  const logoutStaff = async () => {
+    if (activeStaff?.token) {
+      fetch('/api/auth/staff-logout', {
+        method: 'POST',
+        headers: { 'x-staff-token': activeStaff.token },
+      }).catch(() => {});
+    }
+    setActiveStaff(null);
+    setIsStaffPortalOpen(false);
+    localStorage.removeItem(STORAGE_KEYS.STAFF);
+  };
+
+  // Submit Order Request
   const submitOrderRequest = async (specialNotes?: string): Promise<RestaurantOrder | null> => {
-    if (cartItems.length === 0) return null;
-    if (!customerSession) return null;
+    if (cartItems.length === 0 || !customerSession) return null;
 
     try {
       const res = await fetch('/api/orders', {
@@ -467,228 +571,63 @@ export const RestaurantProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         return createdOrder;
       }
     } catch (err) {
-      console.error('Order submission error, fallback to optimistic', err);
+      console.error('Order submission error:', err);
     }
-
-    // Fallback optimistic creation
-    const orderNumber = `R${1040 + orders.length + 1}`;
-    const newOrder: RestaurantOrder = {
-      id: orderNumber,
-      tableNumber: currentTable,
-      customerPhone: customerSession.phone,
-      customerName: customerSession.name,
-      customerEmail: customerSession.email,
-      items: cartItems.map(item => ({
-        ...item,
-        notes: specialNotes ? `${item.notes ? item.notes + ' | ' : ''}${specialNotes}` : item.notes,
-      })),
-      subtotalPaise: cartSubtotalPaise,
-      taxPaise: cartTaxPaise,
-      totalPaise: cartTotalPaise,
-      orderStatus: 'WAITING_FOR_WAITER',
-      paymentStatus: 'UNPAID',
-      createdAt: new Date().toISOString(),
-      stampAwarded: false,
-    };
-
-    setOrders(prev => [newOrder, ...prev]);
-    clearCart();
-    return newOrder;
+    return null;
   };
 
-  // Helper to build authenticated staff headers
-  const getStaffHeaders = () => {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (activeStaff?.token) {
-      headers['x-staff-token'] = activeStaff.token;
-    }
-    return headers;
+  const confirmOrder = async (orderId: string) => {
+    await fetch(`/api/orders/${orderId}/confirm`, {
+      method: 'PATCH',
+      headers: getStaffHeaders(),
+    });
   };
 
-  // Waiter confirms order
-  const confirmOrder = async (orderId: string, staffId?: string) => {
-    const staff = STAFF_USERS.find(s => s.id === staffId) || activeStaff;
-    try {
-      await fetch(`/api/orders/${orderId}/confirm`, {
-        method: 'PATCH',
-        headers: getStaffHeaders(),
-        body: JSON.stringify({
-          staffId: staff?.id || 'ST-W01',
-          staffName: staff?.name || 'Assigned Waiter',
-        }),
-      });
-    } catch {
-      // Optimistic local update
-      setOrders(prev =>
-        prev.map(ord =>
-          ord.id === orderId
-            ? {
-                ...ord,
-                orderStatus: 'CONFIRMED',
-                waiterAction: {
-                  staffId: staff?.id || 'ST-W01',
-                  staffName: staff?.name || 'Assigned Waiter',
-                  confirmedAt: new Date().toISOString(),
-                },
-              }
-            : ord
-        )
-      );
-    }
+  const rejectOrder = async (orderId: string, _staffId: string, reason: string) => {
+    await fetch(`/api/orders/${orderId}/reject`, {
+      method: 'PATCH',
+      headers: getStaffHeaders(),
+      body: JSON.stringify({ reason }),
+    });
   };
 
-  // Waiter rejects order
-  const rejectOrder = async (orderId: string, staffId: string, reason: string) => {
-    const staff = STAFF_USERS.find(s => s.id === staffId) || activeStaff;
-    try {
-      await fetch(`/api/orders/${orderId}/reject`, {
-        method: 'PATCH',
-        headers: getStaffHeaders(),
-        body: JSON.stringify({
-          staffId: staff?.id || 'ST-W01',
-          staffName: staff?.name || 'Assigned Waiter',
-          reason,
-        }),
-      });
-    } catch {
-      setOrders(prev =>
-        prev.map(ord =>
-          ord.id === orderId
-            ? {
-                ...ord,
-                orderStatus: 'REJECTED',
-                waiterAction: {
-                  staffId: staff?.id || 'ST-W01',
-                  staffName: staff?.name || 'Assigned Waiter',
-                  confirmedAt: new Date().toISOString(),
-                  rejectionReason: reason,
-                },
-              }
-            : ord
-        )
-      );
-    }
-  };
-
-  // Kitchen starts cooking
   const startPreparingOrder = async (orderId: string) => {
-    try {
-      await fetch(`/api/orders/${orderId}/prep`, {
-        method: 'PATCH',
-        headers: getStaffHeaders(),
-      });
-    } catch {
-      setOrders(prev =>
-        prev.map(ord =>
-          ord.id === orderId
-            ? {
-                ...ord,
-                orderStatus: 'PREPARING',
-                kitchenAction: {
-                  ...ord.kitchenAction,
-                  startedAt: new Date().toISOString(),
-                },
-              }
-            : ord
-        )
-      );
-    }
+    await fetch(`/api/orders/${orderId}/prep`, {
+      method: 'PATCH',
+      headers: getStaffHeaders(),
+    });
   };
 
-  // Kitchen marks ready
   const markOrderReady = async (orderId: string) => {
-    try {
-      await fetch(`/api/orders/${orderId}/ready`, {
-        method: 'PATCH',
-        headers: getStaffHeaders(),
-      });
-    } catch {
-      setOrders(prev =>
-        prev.map(ord =>
-          ord.id === orderId
-            ? {
-                ...ord,
-                orderStatus: 'READY',
-                kitchenAction: {
-                  ...ord.kitchenAction,
-                  readyAt: new Date().toISOString(),
-                },
-              }
-            : ord
-        )
-      );
-    }
+    await fetch(`/api/orders/${orderId}/ready`, {
+      method: 'PATCH',
+      headers: getStaffHeaders(),
+    });
   };
 
-  // Staff marks served
   const markOrderServed = async (orderId: string) => {
-    try {
-      await fetch(`/api/orders/${orderId}/serve`, {
-        method: 'PATCH',
-        headers: getStaffHeaders(),
-      });
-    } catch {
-      setOrders(prev => prev.map(ord => (ord.id === orderId ? { ...ord, orderStatus: 'SERVED' } : ord)));
-    }
+    await fetch(`/api/orders/${orderId}/serve`, {
+      method: 'PATCH',
+      headers: getStaffHeaders(),
+    });
   };
 
-  // Cashier records settlement
-  const recordPayment = async (orderId: string, method: PaymentMethod, cashierId?: string) => {
-    const cashier = STAFF_USERS.find(s => s.id === cashierId) || activeStaff;
-    try {
-      await fetch(`/api/orders/${orderId}/pay`, {
-        method: 'POST',
-        headers: getStaffHeaders(),
-        body: JSON.stringify({
-          method,
-          cashierId: cashier?.id || 'ST-C01',
-          cashierName: cashier?.name || 'Cashier Desk',
-        }),
-      });
-    } catch {
-      setOrders(prev =>
-        prev.map(ord =>
-          ord.id === orderId
-            ? {
-                ...ord,
-                paymentStatus: 'PAID',
-                paymentMethod: method,
-                cashierAction: {
-                  cashierId: cashier?.id || 'ST-C01',
-                  cashierName: cashier?.name || 'Cashier Desk',
-                  paidAt: new Date().toISOString(),
-                  tenderMethod: method,
-                },
-              }
-            : ord
-        )
-      );
-    }
+  const recordPayment = async (orderId: string, method: PaymentMethod) => {
+    await fetch(`/api/orders/${orderId}/pay`, {
+      method: 'POST',
+      headers: getStaffHeaders(),
+      body: JSON.stringify({ method }),
+    });
   };
 
-  // Submit review
   const submitReview = async (orderId: string, rating: number, comment: string) => {
-    try {
-      await fetch(`/api/orders/${orderId}/review`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rating, comment }),
-      });
-    } catch {
-      setOrders(prev =>
-        prev.map(ord =>
-          ord.id === orderId
-            ? {
-                ...ord,
-                review: { rating, comment, createdAt: new Date().toISOString() },
-              }
-            : ord
-        )
-      );
-    }
+    await fetch(`/api/orders/${orderId}/review`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rating, comment }),
+    });
   };
 
-  // Customer requests table assistance
   const requestService = async (type: ServiceRequestType): Promise<boolean> => {
     try {
       const res = await fetch('/api/service-calls', {
@@ -698,44 +637,25 @@ export const RestaurantProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       });
       return res.ok;
     } catch {
-      const fallbackCall: ServiceRequest = {
-        id: `SC-${Date.now().toString().slice(-4)}`,
-        tableNumber: currentTable,
-        type,
-        requestedAt: new Date().toISOString(),
-        status: 'pending',
-      };
-      setServiceRequests(prev => [fallbackCall, ...prev]);
-      return true;
+      return false;
     }
   };
 
-  // Waiter resolves service request
   const resolveServiceRequest = async (id: string) => {
-    try {
-      await fetch(`/api/service-calls/${id}/resolve`, {
-        method: 'PATCH',
-        headers: getStaffHeaders(),
-      });
-    } catch {
-      setServiceRequests(prev => prev.map(s => (s.id === id ? { ...s, status: 'resolved' } : s)));
-    }
+    await fetch(`/api/service-calls/${id}/resolve`, {
+      method: 'PATCH',
+      headers: getStaffHeaders(),
+    });
   };
 
-  // Manager toggles 86 / Out of Stock
   const toggleMenuItemAvailability = async (id: string, isAvailable: boolean) => {
-    try {
-      await fetch(`/api/menu/${id}/availability`, {
-        method: 'PATCH',
-        headers: getStaffHeaders(),
-        body: JSON.stringify({ isAvailable }),
-      });
-    } catch {
-      setMenuItems(prev => prev.map(m => (m.id === id ? { ...m, isAvailable } : m)));
-    }
+    await fetch(`/api/menu/${id}/availability`, {
+      method: 'PATCH',
+      headers: getStaffHeaders(),
+      body: JSON.stringify({ isAvailable }),
+    });
   };
 
-  // Admin adds new dish to menu
   const addMenuItem = async (item: Omit<MenuItem, 'id'>): Promise<boolean> => {
     try {
       const res = await fetch('/api/menu', {
@@ -749,7 +669,63 @@ export const RestaurantProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
 
-  // Admin updates existing dish
+  const addMenuItemsBulk = async (
+    items: ScannedMenuDraft[]
+  ): Promise<{ ok: boolean; addedCount?: number; error?: string }> => {
+    try {
+      const res = await fetch('/api/menu/bulk', {
+        method: 'POST',
+        headers: getStaffHeaders(),
+        body: JSON.stringify({ items }),
+      });
+      const rawText = await res.text();
+      let data: any = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = {};
+      }
+      if (res.status === 401) {
+        return { ok: false, error: 'Admin session expired. Please lock and sign in again.' };
+      }
+      if (!res.ok) return { ok: false, error: data.error || 'Failed to add dishes.' };
+      return { ok: true, addedCount: data.addedCount };
+    } catch {
+      return { ok: false, error: 'Could not reach server while saving menu items.' };
+    }
+  };
+
+  const scanMenu = async (payload: {
+    imageDataUrl?: string;
+    menuText?: string;
+  }): Promise<{ items: ScannedMenuDraft[]; source?: string; error?: string }> => {
+    try {
+      const res = await fetch('/api/admin/scan-menu', {
+        method: 'POST',
+        headers: getStaffHeaders(),
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(35000),
+      });
+      const rawText = await res.text();
+      let data: any = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = {};
+      }
+      if (res.status === 401) {
+        return { items: [], error: 'Admin session expired. Please lock and sign in again.' };
+      }
+      if (!res.ok) return { items: [], error: data.error || 'Could not scan menu.' };
+      return { items: data.items || [], source: data.source };
+    } catch (err: any) {
+      if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+        return { items: [], error: 'Menu scan timed out. Try a smaller photo or paste menu lines.' };
+      }
+      return { items: [], error: 'Connection interrupted while scanning menu. Please try again.' };
+    }
+  };
+
   const updateMenuItem = async (id: string, updates: Partial<MenuItem>): Promise<boolean> => {
     try {
       const res = await fetch(`/api/menu/${id}`, {
@@ -763,7 +739,6 @@ export const RestaurantProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
 
-  // Admin deletes dish from menu
   const deleteMenuItem = async (id: string): Promise<boolean> => {
     try {
       const res = await fetch(`/api/menu/${id}`, {
@@ -811,16 +786,10 @@ export const RestaurantProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const resetDemoData = async () => {
-    try {
-      await fetch('/api/admin/reset-demo', {
-        method: 'POST',
-        headers: getStaffHeaders(),
-      });
-    } catch {
-      setOrders(INITIAL_ORDERS);
-      setMenuItems(INITIAL_MENU_ITEMS);
-      setServiceRequests([]);
-    }
+    await fetch('/api/admin/reset-demo', {
+      method: 'POST',
+      headers: getStaffHeaders(),
+    });
   };
 
   return (
@@ -828,18 +797,22 @@ export const RestaurantProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       value={{
         currentTable,
         setCurrentTable,
+        deviceId,
         customerSession,
         loginCustomer,
+        recallCustomerByPhone,
         logoutCustomer,
         activeStaff,
         loginStaffWithPin,
         switchStaffRole,
+        exitStaffToGuestView,
         logoutStaff,
         isStaffPortalOpen,
         setIsStaffPortalOpen,
         menuItems,
         orders,
         loyaltyAccounts,
+        customers,
         serviceRequests,
         cartItems,
         addToCart,
@@ -861,12 +834,15 @@ export const RestaurantProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         resolveServiceRequest,
         toggleMenuItemAvailability,
         addMenuItem,
+        addMenuItemsBulk,
+        scanMenu,
         updateMenuItem,
         deleteMenuItem,
         getActiveOrderByTable,
         getCustomerActiveOrder,
         getLoyaltyForPhone,
         resetDemoData,
+        refreshBootstrap: fetchBootstrapState,
         isRealTimeConnected,
       }}
     >

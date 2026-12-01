@@ -13,7 +13,35 @@ export const LoyaltyWalletModal: React.FC<LoyaltyWalletModalProps> = ({ isOpen, 
 
   if (!isOpen) return null;
 
-  const phone = customerSession?.phone || '+91 98201 12345';
+  if (!customerSession) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-stone-950/60 backdrop-blur-xs animate-fade-in">
+        <div className="relative w-full max-w-sm bg-white rounded-t-3xl sm:rounded-2xl border border-[#E7E0D6] shadow-xl p-6 text-center space-y-3">
+          <button
+            onClick={onClose}
+            className="absolute top-4 right-4 text-stone-400 hover:text-stone-700"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <div className="w-12 h-12 mx-auto bg-[#F3ECE1] border border-[#E2D9C9] rounded-full flex items-center justify-center text-amber-800">
+            <Award className="w-6 h-6" />
+          </div>
+          <h3 className="font-display text-2xl text-stone-900">Your Loyalty Stamp Card</h3>
+          <p className="text-xs text-stone-600 leading-relaxed">
+            Sign in with your mobile number to view your earned stamps or start collecting toward a complimentary dessert.
+          </p>
+          <button
+            onClick={onClose}
+            className="w-full py-2.5 bg-stone-900 hover:bg-stone-800 text-white rounded-xl text-xs font-bold transition-colors"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const phone = customerSession.phone;
   const loyalty = getLoyaltyForPhone(phone);
   const stamps = loyalty.stampsCount;
   const threshold = loyalty.threshold;

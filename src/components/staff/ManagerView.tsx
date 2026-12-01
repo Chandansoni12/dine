@@ -1,7 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { useRestaurant } from '../../context/RestaurantContext';
 import { MenuItem, CategoryId } from '../../types/restaurant';
-import { RESTAURANT_TABLES } from '../../data/seedData';
+import { RESTAURANT_TABLES, RESTAURANT_INFO } from '../../data/seedData';
+import { ImageDropzone, PRESET_DISH_IMAGES } from './ImageDropzone';
+import { MenuScanModal } from './MenuScanModal';
+import QRCode from 'qrcode';
 import {
   TrendingUp,
   UtensilsCrossed,
@@ -11,22 +14,19 @@ import {
   Plus,
   Trash2,
   Edit2,
-  Database,
   Search,
   X,
   Flame,
+  ScanLine,
+  QrCode,
+  Users,
+  Printer,
+  Download,
+  CheckCircle2,
+  LayoutGrid,
+  ClipboardList,
 } from 'lucide-react';
-
-const PRESET_DISH_IMAGES = [
-  { name: 'Paneer Tikka', url: 'https://images.unsplash.com/photo-1599488615731-7e5c2823ff28?w=500&auto=format&fit=crop&q=80' },
-  { name: 'Biryani Feast', url: 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=500&auto=format&fit=crop&q=80' },
-  { name: 'Butter Naan', url: 'https://images.unsplash.com/photo-1626074353765-517a681e40be?w=500&auto=format&fit=crop&q=80' },
-  { name: 'Gulab Jamun', url: 'https://images.unsplash.com/photo-1589301760014-d929f3979dbc?w=500&auto=format&fit=crop&q=80' },
-  { name: 'Masala Chai', url: 'https://images.unsplash.com/photo-1544787219-7f47ccb76574?w=500&auto=format&fit=crop&q=80' },
-  { name: 'Cold Shake', url: 'https://images.unsplash.com/photo-1572490122747-3968b75cc699?w=500&auto=format&fit=crop&q=80' },
-  { name: 'Crispy Starters', url: 'https://images.unsplash.com/photo-1541592106381-b31e9677c0e5?w=500&auto=format&fit=crop&q=80' },
-  { name: 'Dal Makhani', url: 'https://images.unsplash.com/photo-1546833999-b9f581a1996d?w=500&auto=format&fit=crop&q=80' },
-];
+import { validateImageSource } from '../../utils/validation';
 
 const SPICE_LEVELS: { level: 0 | 1 | 2 | 3; label: string }[] = [
   { level: 0, label: 'None' },
@@ -39,20 +39,30 @@ export const ManagerView: React.FC = () => {
   const {
     orders,
     loyaltyAccounts,
+    customers,
     resetDemoData,
     menuItems,
     toggleMenuItemAvailability,
     addMenuItem,
     updateMenuItem,
     deleteMenuItem,
+    activeStaff,
   } = useRestaurant();
 
-  const [activeTab, setActiveTab] = useState<'menu' | 'database' | 'overview'>('menu');
+  const [activeTab, setActiveTab] = useState<'overview' | 'menu' | 'orders' | 'qrs'>('overview');
+  const [selectedTableNumber, setSelectedTableNumber] = useState<string | null>(null);
+
+  // Menu Filters
   const [menuSearch, setMenuSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [stockFilter, setStockFilter] = useState<'all' | 'in_stock' | 'sold_out'>('all');
 
+  // Modals
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isScanModalOpen, setIsScanModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
+
   const [addForm, setAddForm] = useState({
     name: '',
     category: 'mains' as CategoryId,
@@ -63,6 +73,7 @@ export const ManagerView: React.FC = () => {
     image: PRESET_DISH_IMAGES[0].url,
   });
 
+  // Edit Modal
   const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
   const [editPriceRupees, setEditPriceRupees] = useState('');
   const [editName, setEditName] = useState('');
@@ -71,47 +82,86 @@ export const ManagerView: React.FC = () => {
   const [editIsVeg, setEditIsVeg] = useState(true);
   const [editSpicyLevel, setEditSpicyLevel] = useState<0 | 1 | 2 | 3>(1);
   const [editImage, setEditImage] = useState('');
-
   const [deletingItemId, setDeletingItemId] = useState<string | null>(null);
-  const [dbData, setDbData] = useState<any>(null);
-  const [isLoadingDb, setIsLoadingDb] = useState(false);
 
+  // Orders & Guests sub-view
+  const [ledgerSubTab, setLedgerSubTab] = useState<'orders' | 'guests'>('orders');
+
+  // Table QRs state
+  const [qrBaseUrl, setQrBaseUrl] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000'
+  );
+  const [tableQrs, setTableQrs] = useState<Record<string, string>>({});
+  const [systemStatus, setSystemStatus] = useState<{ connected: boolean; databaseType: string } | null>(null);
+
+  // Fetch server config & health cleanly for authenticated owner
+  useEffect(() => {
+    if (!activeStaff?.token) return;
+    if (activeTab === 'qrs') {
+      fetch('/api/config', { headers: { 'x-staff-token': activeStaff.token } })
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => {
+          if (data?.sharedAppUrl) setQrBaseUrl(data.sharedAppUrl);
+        })
+        .catch(() => {});
+
+      fetch('/api/admin/db-status', { headers: { 'x-staff-token': activeStaff.token } })
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => {
+          if (data) setSystemStatus({ connected: Boolean(data.connected), databaseType: data.databaseType });
+        })
+        .catch(() => {});
+    }
+  }, [activeTab, activeStaff?.token]);
+
+  // Generate QR codes for all 12 tables when QR tab is opened or base URL changes
+  useEffect(() => {
+    if (activeTab !== 'qrs') return;
+    let cancelled = false;
+    const generateAll = async () => {
+      const cleanBase = qrBaseUrl.replace(/\/+$/, '');
+      const next: Record<string, string> = {};
+      for (const table of RESTAURANT_TABLES) {
+        try {
+          const url = `${cleanBase}/?table=${table.tableNumber}`;
+          next[table.tableNumber] = await QRCode.toDataURL(url, { width: 220, margin: 1 });
+        } catch {
+          // ignore
+        }
+      }
+      if (!cancelled) setTableQrs(next);
+    };
+    generateAll();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, qrBaseUrl]);
+
+  // Operational Metrics
   const paidOrders = orders.filter(o => o.paymentStatus === 'PAID');
   const totalRevenuePaise = paidOrders.reduce((acc, curr) => acc + curr.totalPaise, 0);
-  const activeOrdersCount = orders.filter(
-    o => o.orderStatus !== 'SERVED' && o.orderStatus !== 'REJECTED'
-  ).length;
-  const totalLoyaltyMembers = Object.keys(loyaltyAccounts).length;
-
-  const fetchDbDiagnostics = async () => {
-    setIsLoadingDb(true);
-    try {
-      const res = await fetch('/api/admin/db-status');
-      if (res.ok) {
-        const data = await res.json();
-        setDbData(data);
-      }
-    } catch (err) {
-      console.error('Failed to load db diagnostics:', err);
-    } finally {
-      setIsLoadingDb(false);
-    }
-  };
-
-  useEffect(() => {
-    if (activeTab === 'database') {
-      fetchDbDiagnostics();
-    }
-  }, [activeTab]);
+  const activeOrders = orders.filter(o => o.orderStatus !== 'SERVED' && o.orderStatus !== 'REJECTED');
+  const waitingCount = orders.filter(o => o.orderStatus === 'WAITING_FOR_WAITER').length;
+  const inStockCount = menuItems.filter(m => m.isAvailable !== false).length;
+  const totalLoyaltyMembers = Math.max(customers.length, Object.keys(loyaltyAccounts).length);
 
   const handleAddDishSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const priceNum = parseFloat(addForm.priceRupees);
-    if (!addForm.name.trim() || isNaN(priceNum) || priceNum <= 0) {
-      alert('Please enter a valid dish name and price');
+    if (!addForm.name.trim() || addForm.name.trim().length < 2) {
+      setFormError('Dish name must be at least 2 characters.');
+      return;
+    }
+    if (isNaN(priceNum) || priceNum < 1 || priceNum > 50000) {
+      setFormError('Enter a valid price between ₹1 and ₹50,000.');
+      return;
+    }
+    if (addForm.image && !validateImageSource(addForm.image)) {
+      setFormError('Please provide a valid http(s) image URL or upload a photo.');
       return;
     }
 
+    setFormError('');
     setIsSubmitting(true);
     try {
       const success = await addMenuItem({
@@ -138,6 +188,8 @@ export const ManagerView: React.FC = () => {
           spicyLevel: 1,
           image: PRESET_DISH_IMAGES[0].url,
         });
+      } else {
+        setFormError('Could not save dish. Please check your inputs and try again.');
       }
     } finally {
       setIsSubmitting(false);
@@ -145,6 +197,7 @@ export const ManagerView: React.FC = () => {
   };
 
   const openEditModal = (item: MenuItem) => {
+    setFormError('');
     setEditingItem(item);
     setEditName(item.name);
     setEditPriceRupees((item.pricePaise / 100).toString());
@@ -159,11 +212,20 @@ export const ManagerView: React.FC = () => {
     e.preventDefault();
     if (!editingItem) return;
     const priceNum = parseFloat(editPriceRupees);
-    if (!editName.trim() || isNaN(priceNum) || priceNum <= 0) {
-      alert('Please enter a valid dish name and price');
+    if (!editName.trim() || editName.trim().length < 2) {
+      setFormError('Dish name must be at least 2 characters.');
+      return;
+    }
+    if (isNaN(priceNum) || priceNum < 1 || priceNum > 50000) {
+      setFormError('Enter a valid price between ₹1 and ₹50,000.');
+      return;
+    }
+    if (editImage && !validateImageSource(editImage)) {
+      setFormError('Please provide a valid http(s) image URL or upload a photo.');
       return;
     }
 
+    setFormError('');
     setIsSubmitting(true);
     try {
       const success = await updateMenuItem(editingItem.id, {
@@ -173,11 +235,13 @@ export const ManagerView: React.FC = () => {
         description: editDescription.trim(),
         isVeg: editIsVeg,
         spicyLevel: editSpicyLevel,
-        image: editImage,
+        image: editImage || PRESET_DISH_IMAGES[0].url,
       });
 
       if (success) {
         setEditingItem(null);
+      } else {
+        setFormError('Could not save changes.');
       }
     } finally {
       setIsSubmitting(false);
@@ -191,36 +255,47 @@ export const ManagerView: React.FC = () => {
 
   const filteredMenuItems = menuItems.filter(item => {
     const matchesCategory = selectedCategory === 'all' || item.category === selectedCategory;
+    const matchesStock =
+      stockFilter === 'all' ||
+      (stockFilter === 'in_stock' && item.isAvailable !== false) ||
+      (stockFilter === 'sold_out' && item.isAvailable === false);
     const matchesSearch =
       item.name.toLowerCase().includes(menuSearch.toLowerCase()) ||
       (item.description && item.description.toLowerCase().includes(menuSearch.toLowerCase()));
-    return matchesCategory && matchesSearch;
+    return matchesCategory && matchesStock && matchesSearch;
   });
+
+  const selectedTableOrder = selectedTableNumber
+    ? activeOrders.find(o => o.tableNumber === selectedTableNumber)
+    : undefined;
 
   return (
     <div className="space-y-5 pb-16">
-      {/* Top Admin Header & Navigation Tabs */}
-      <div className="bg-stone-900 border border-stone-800 rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      {/* Owner Workspace Header */}
+      <div className="bg-stone-900 border border-stone-800 rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2.5">
-            <h2 className="text-xl font-bold text-white tracking-tight">Admin & Manager Hub</h2>
-            <span className="text-[10px] font-mono font-bold uppercase tracking-wider bg-stone-800 text-amber-300 border border-stone-700 px-2 py-0.5 rounded-md">
-              Manager Access
-            </span>
-          </div>
-          <p className="text-xs text-stone-400 mt-1">
-            Manage live menu items, inspect database records, and monitor dining floor metrics.
+          <h2 className="text-xl font-bold text-white tracking-tight">Restaurant Owner Studio</h2>
+          <p className="text-xs text-stone-400 mt-0.5">
+            Manage floor operations, publish menu items, scan printed menus, and generate table QRs
           </p>
         </div>
 
-        {/* Tab Controls */}
-        <div className="flex items-center gap-1 bg-stone-950 p-1 rounded-xl border border-stone-800 shrink-0">
+        {/* Clean App Navigation */}
+        <div className="flex items-center gap-1 bg-stone-950 p-1 rounded-xl border border-stone-800 overflow-x-auto no-scrollbar shrink-0">
+          <button
+            onClick={() => setActiveTab('overview')}
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+              activeTab === 'overview' ? 'bg-stone-100 text-stone-950' : 'text-stone-400 hover:text-white'
+            }`}
+          >
+            <LayoutGrid className="w-3.5 h-3.5" />
+            <span>Overview</span>
+          </button>
+
           <button
             onClick={() => setActiveTab('menu')}
-            className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
-              activeTab === 'menu'
-                ? 'bg-amber-600 text-white'
-                : 'text-stone-400 hover:text-white'
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+              activeTab === 'menu' ? 'bg-amber-600 text-white' : 'text-stone-400 hover:text-white'
             }`}
           >
             <UtensilsCrossed className="w-3.5 h-3.5" />
@@ -228,70 +303,288 @@ export const ManagerView: React.FC = () => {
           </button>
 
           <button
-            onClick={() => setActiveTab('database')}
-            className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
-              activeTab === 'database'
-                ? 'bg-stone-100 text-stone-950'
-                : 'text-stone-400 hover:text-white'
+            onClick={() => setActiveTab('orders')}
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+              activeTab === 'orders' ? 'bg-teal-600 text-white' : 'text-stone-400 hover:text-white'
             }`}
           >
-            <Database className="w-3.5 h-3.5" />
-            <span>Database</span>
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+            <ClipboardList className="w-3.5 h-3.5" />
+            <span>Orders & Guests</span>
           </button>
 
           <button
-            onClick={() => setActiveTab('overview')}
-            className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
-              activeTab === 'overview'
-                ? 'bg-teal-600 text-white'
-                : 'text-stone-400 hover:text-white'
+            onClick={() => setActiveTab('qrs')}
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+              activeTab === 'qrs' ? 'bg-emerald-600 text-white' : 'text-stone-400 hover:text-white'
             }`}
           >
-            <TrendingUp className="w-3.5 h-3.5" />
-            <span>Analytics</span>
+            <QrCode className="w-3.5 h-3.5" />
+            <span>Table QRs</span>
           </button>
         </div>
       </div>
 
-      {/* TAB 1: MENU MANAGEMENT */}
+      {/* ========================================================================= */}
+      {/* TAB 1: OVERVIEW (FAST DAILY PULSE + QUICK ACTIONS + INTERACTIVE FLOOR)     */}
+      {/* ========================================================================= */}
+      {activeTab === 'overview' && (
+        <div className="space-y-4">
+          {/* Quick Actions Strip */}
+          <div className="bg-stone-900 border border-stone-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs text-stone-300">
+              <span className="font-semibold text-white">Quick Actions:</span> Jump straight into menu updates or table QR setup.
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => {
+                  setFormError('');
+                  setIsAddModalOpen(true);
+                }}
+                className="px-3.5 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Dish</span>
+              </button>
+              <button
+                onClick={() => setIsScanModalOpen(true)}
+                className="px-3.5 py-2 bg-stone-800 hover:bg-stone-700 text-stone-100 border border-stone-700 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors"
+              >
+                <ScanLine className="w-3.5 h-3.5 text-amber-400" />
+                <span>Scan Menu</span>
+              </button>
+              <button
+                onClick={() => setActiveTab('qrs')}
+                className="px-3.5 py-2 bg-stone-800 hover:bg-stone-700 text-stone-100 border border-stone-700 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors"
+              >
+                <QrCode className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Table QR Codes</span>
+              </button>
+            </div>
+          </div>
+
+          {/* 4 Business KPIs */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <div className="bg-stone-900 border border-stone-800 p-4 rounded-2xl">
+              <div className="flex items-center justify-between text-stone-400 text-xs mb-1">
+                <span>Settled Revenue</span>
+                <TrendingUp className="w-4 h-4 text-emerald-400" />
+              </div>
+              <div className="text-2xl font-bold font-mono text-emerald-400">
+                ₹{(totalRevenuePaise / 100).toFixed(0)}
+              </div>
+              <div className="text-[11px] text-stone-400 mt-1">
+                {paidOrders.length} paid {paidOrders.length === 1 ? 'bill' : 'bills'}
+              </div>
+            </div>
+
+            <div className="bg-stone-900 border border-stone-800 p-4 rounded-2xl">
+              <div className="flex items-center justify-between text-stone-400 text-xs mb-1">
+                <span>Active Tables</span>
+                <Clock className="w-4 h-4 text-amber-400" />
+              </div>
+              <div className="text-2xl font-bold font-mono text-amber-300">
+                {activeOrders.length}
+              </div>
+              <div className="text-[11px] text-stone-400 mt-1">
+                {waitingCount > 0 ? `${waitingCount} awaiting waiter` : 'All tables verified'}
+              </div>
+            </div>
+
+            <div className="bg-stone-900 border border-stone-800 p-4 rounded-2xl">
+              <div className="flex items-center justify-between text-stone-400 text-xs mb-1">
+                <span>Menu Availability</span>
+                <UtensilsCrossed className="w-4 h-4 text-teal-400" />
+              </div>
+              <div className="text-2xl font-bold font-mono text-teal-300">
+                {inStockCount}/{menuItems.length}
+              </div>
+              <div className="text-[11px] text-stone-400 mt-1">
+                Dishes currently in stock
+              </div>
+            </div>
+
+            <div className="bg-stone-900 border border-stone-800 p-4 rounded-2xl">
+              <div className="flex items-center justify-between text-stone-400 text-xs mb-1">
+                <span>Loyalty Guests</span>
+                <Award className="w-4 h-4 text-stone-300" />
+              </div>
+              <div className="text-2xl font-bold font-mono text-white">
+                {totalLoyaltyMembers}
+              </div>
+              <div className="text-[11px] text-stone-400 mt-1">
+                Remembered guest profiles
+              </div>
+            </div>
+          </div>
+
+          {/* Interactive Dining Floor Map */}
+          <div className="bg-stone-900 border border-stone-800 rounded-2xl p-5 space-y-4">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <div>
+                <h3 className="text-base font-bold text-white tracking-tight">Live Floor Map (12 Tables)</h3>
+                <p className="text-xs text-stone-400">Click any table to inspect its active ticket</p>
+              </div>
+              <div className="flex items-center gap-3 text-[11px] text-stone-400">
+                <span className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-amber-400" /> Occupied
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500" /> Available
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2.5">
+              {RESTAURANT_TABLES.map(table => {
+                const activeOrder = activeOrders.find(o => o.tableNumber === table.tableNumber);
+                const isSelected = selectedTableNumber === table.tableNumber;
+                return (
+                  <button
+                    key={table.id}
+                    type="button"
+                    onClick={() => setSelectedTableNumber(isSelected ? null : table.tableNumber)}
+                    className={`p-3 rounded-xl border text-left transition-colors ${
+                      isSelected
+                        ? 'border-white bg-stone-800'
+                        : activeOrder
+                        ? 'border-amber-600/80 bg-amber-600/10 hover:bg-amber-600/15'
+                        : 'border-stone-800 bg-stone-950/60 hover:border-stone-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="font-mono font-bold text-sm text-white">T-{table.tableNumber}</span>
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          activeOrder ? 'bg-amber-400' : 'bg-emerald-500'
+                        }`}
+                      />
+                    </div>
+                    <div className="text-[10px] text-stone-400 truncate">{table.section}</div>
+                    <div className="mt-2 pt-2 border-t border-stone-800 flex items-center justify-between text-[10px]">
+                      <span className="text-stone-500">{table.capacity} seats</span>
+                      <span className={activeOrder ? 'font-bold text-amber-300 capitalize' : 'text-emerald-400 font-medium'}>
+                        {activeOrder ? activeOrder.orderStatus.toLowerCase() : 'Open'}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Selected Table Details Drawer */}
+            {selectedTableNumber && (
+              <div className="p-4 bg-stone-950 border border-stone-800 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                {selectedTableOrder ? (
+                  <>
+                    <div className="space-y-1 text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-bold text-amber-300">
+                          Table {selectedTableNumber} · #{selectedTableOrder.id}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-stone-800 text-stone-200 text-[10px] font-bold uppercase">
+                          {selectedTableOrder.orderStatus}
+                        </span>
+                      </div>
+                      <p className="text-stone-300">
+                        Guest: <strong>{selectedTableOrder.customerName || 'Guest'}</strong> ·{' '}
+                        {selectedTableOrder.items.map(i => `${i.quantity}x ${i.name}`).join(', ')}
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="font-mono font-bold text-base text-white">
+                        ₹{(selectedTableOrder.totalPaise / 100).toFixed(0)}
+                      </div>
+                      <div className="text-[10px] text-stone-400">{selectedTableOrder.paymentStatus}</div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="text-xs text-stone-400 flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                    <span>Table {selectedTableNumber} is currently open with no active order.</span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* TAB 2: MENU MANAGER (MANUAL DROPZONE + DROPDOWN + SCANNER)                */}
+      {/* ========================================================================= */}
       {activeTab === 'menu' && (
         <div className="space-y-4">
-          <div className="bg-stone-900 border border-stone-800 rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
-            <div className="relative flex-1 max-w-md">
-              <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={menuSearch}
-                onChange={e => setMenuSearch(e.target.value)}
-                placeholder="Search dish by name or ingredient..."
-                className="w-full pl-9 pr-4 py-2 bg-stone-950 border border-stone-800 rounded-xl text-xs text-white placeholder-stone-500 focus:outline-none focus:border-amber-600"
-              />
-            </div>
+          <div className="bg-stone-900 border border-stone-800 rounded-2xl p-4 space-y-3">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="relative flex-1 max-w-md">
+                <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={menuSearch}
+                  onChange={e => setMenuSearch(e.target.value)}
+                  placeholder="Search dish by name or description..."
+                  className="w-full pl-9 pr-4 py-2 bg-stone-950 border border-stone-800 rounded-xl text-xs text-white placeholder-stone-500 focus:outline-none focus:border-amber-600"
+                />
+              </div>
 
-            <div className="flex items-center gap-1 overflow-x-auto pb-1 md:pb-0 no-scrollbar text-xs">
-              {['all', 'starters', 'mains', 'breads', 'beverages', 'desserts'].map(cat => (
+              <div className="flex flex-wrap items-center gap-2">
                 <button
-                  key={cat}
-                  onClick={() => setSelectedCategory(cat)}
-                  className={`px-3 py-1.5 rounded-lg font-semibold capitalize whitespace-nowrap transition-colors ${
-                    selectedCategory === cat
-                      ? 'bg-amber-600 text-white'
-                      : 'bg-stone-950 text-stone-400 hover:text-white border border-stone-800'
-                  }`}
+                  onClick={() => setIsScanModalOpen(true)}
+                  className="px-3.5 py-2 bg-stone-800 hover:bg-stone-700 text-stone-100 border border-stone-700 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-colors"
                 >
-                  {cat}
+                  <ScanLine className="w-4 h-4 text-amber-400" />
+                  <span>Scan Menu</span>
                 </button>
-              ))}
+                <button
+                  onClick={() => {
+                    setFormError('');
+                    setIsAddModalOpen(true);
+                  }}
+                  className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 transition-colors"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add Dish</span>
+                </button>
+              </div>
             </div>
 
-            <button
-              onClick={() => setIsAddModalOpen(true)}
-              className="px-4 py-2.5 bg-amber-600 hover:bg-amber-500 text-white rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-colors shrink-0"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Add New Dish</span>
-            </button>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-800">
+              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar text-xs">
+                {['all', 'starters', 'mains', 'breads', 'beverages', 'desserts'].map(cat => (
+                  <button
+                    key={cat}
+                    onClick={() => setSelectedCategory(cat)}
+                    className={`px-3 py-1.5 rounded-lg font-semibold capitalize whitespace-nowrap transition-colors ${
+                      selectedCategory === cat
+                        ? 'bg-amber-600 text-white'
+                        : 'bg-stone-950 text-stone-400 hover:text-white border border-stone-800'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex bg-stone-950 p-0.5 rounded-lg border border-stone-800 text-[11px]">
+                {(
+                  [
+                    { id: 'all', label: 'All' },
+                    { id: 'in_stock', label: 'In Stock' },
+                    { id: 'sold_out', label: "86'd" },
+                  ] as const
+                ).map(st => (
+                  <button
+                    key={st.id}
+                    onClick={() => setStockFilter(st.id)}
+                    className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                      stockFilter === st.id ? 'bg-stone-800 text-white' : 'text-stone-400 hover:text-white'
+                    }`}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
@@ -351,7 +644,6 @@ export const ManagerView: React.FC = () => {
                           ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-rose-500/20 hover:text-rose-300'
                           : 'bg-rose-600 text-white hover:bg-emerald-600'
                       }`}
-                      title={inStock ? 'Click to mark Sold Out' : 'Click to Restock'}
                     >
                       {inStock ? 'In Stock' : "86'd (Sold Out)"}
                     </button>
@@ -395,282 +687,237 @@ export const ManagerView: React.FC = () => {
               );
             })}
           </div>
+        </div>
+      )}
 
-          {filteredMenuItems.length === 0 && (
-            <div className="text-center py-12 bg-stone-900 border border-stone-800 rounded-2xl">
-              <UtensilsCrossed className="w-8 h-8 text-stone-600 mx-auto mb-2" />
-              <p className="text-sm font-bold text-stone-300">No dishes found</p>
-              <p className="text-xs text-stone-500 mt-1">Try another category or add a new dish above</p>
+      {/* ========================================================================= */}
+      {/* TAB 3: ORDERS & GUEST DIRECTORY (CLEAN OWNER LEDGER)                      */}
+      {/* ========================================================================= */}
+      {activeTab === 'orders' && (
+        <div className="space-y-4">
+          <div className="bg-stone-900 border border-stone-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex bg-stone-950 p-1 rounded-xl border border-stone-800 text-xs font-semibold">
+              <button
+                onClick={() => setLedgerSubTab('orders')}
+                className={`px-3.5 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 ${
+                  ledgerSubTab === 'orders' ? 'bg-teal-600 text-white' : 'text-stone-400 hover:text-white'
+                }`}
+              >
+                <ClipboardList className="w-3.5 h-3.5" />
+                <span>Order Ledger ({orders.length})</span>
+              </button>
+              <button
+                onClick={() => setLedgerSubTab('guests')}
+                className={`px-3.5 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 ${
+                  ledgerSubTab === 'guests' ? 'bg-teal-600 text-white' : 'text-stone-400 hover:text-white'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>Remembered Guests ({totalLoyaltyMembers})</span>
+              </button>
+            </div>
+          </div>
+
+          {ledgerSubTab === 'orders' ? (
+            <div className="bg-stone-900 border border-stone-800 rounded-2xl overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs text-stone-300">
+                  <thead className="bg-stone-950 text-stone-400 font-bold uppercase text-[10px] border-b border-stone-800">
+                    <tr>
+                      <th className="py-3 px-4">Order</th>
+                      <th className="py-3 px-4">Table</th>
+                      <th className="py-3 px-4">Guest</th>
+                      <th className="py-3 px-4">Items</th>
+                      <th className="py-3 px-4">Amount</th>
+                      <th className="py-3 px-4">Status</th>
+                      <th className="py-3 px-4">Payment</th>
+                      <th className="py-3 px-4">Time</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-stone-800">
+                    {orders.map(o => (
+                      <tr key={o.id} className="hover:bg-stone-950/60 transition-colors">
+                        <td className="py-3 px-4 font-mono font-bold text-amber-300">#{o.id}</td>
+                        <td className="py-3 px-4 font-mono font-bold text-white">T-{o.tableNumber}</td>
+                        <td className="py-3 px-4">
+                          <div className="font-semibold text-stone-200">{o.customerName || 'Guest'}</div>
+                          <div className="font-mono text-[10px] text-stone-500">{o.customerPhone}</div>
+                        </td>
+                        <td className="py-3 px-4 max-w-xs truncate text-stone-400">
+                          {o.items.map(i => `${i.quantity}x ${i.name}`).join(', ')}
+                        </td>
+                        <td className="py-3 px-4 font-mono font-bold text-emerald-400">
+                          ₹{(o.totalPaise / 100).toFixed(0)}
+                        </td>
+                        <td className="py-3 px-4">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                              o.orderStatus === 'SERVED'
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : o.orderStatus === 'WAITING_FOR_WAITER'
+                                ? 'bg-amber-500/20 text-amber-300'
+                                : 'bg-teal-500/20 text-teal-300'
+                            }`}
+                          >
+                            {o.orderStatus}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                              o.paymentStatus === 'PAID'
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : 'bg-stone-800 text-stone-400'
+                            }`}
+                          >
+                            {o.paymentStatus}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-[10px] text-stone-500">
+                          {new Date(o.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            <div className="bg-stone-900 border border-stone-800 rounded-2xl overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs text-stone-300">
+                  <thead className="bg-stone-950 text-stone-400 font-bold uppercase text-[10px] border-b border-stone-800">
+                    <tr>
+                      <th className="py-3 px-4">Guest Name</th>
+                      <th className="py-3 px-4">Phone Number</th>
+                      <th className="py-3 px-4">Loyalty Stamps</th>
+                      <th className="py-3 px-4">Last Table</th>
+                      <th className="py-3 px-4">Devices Linked</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-stone-800">
+                    {Object.entries(loyaltyAccounts).map(([phone, acc]) => {
+                      const profile = customers.find(c => c.phone === phone);
+                      return (
+                        <tr key={phone} className="hover:bg-stone-950/60 transition-colors">
+                          <td className="py-3 px-4 font-semibold text-white">
+                            {profile?.name || acc.name || 'Diner'}
+                          </td>
+                          <td className="py-3 px-4 font-mono text-stone-300">{phone}</td>
+                          <td className="py-3 px-4 font-mono font-bold text-amber-300">
+                            {acc.stampsCount} / {acc.threshold}
+                          </td>
+                          <td className="py-3 px-4 font-mono text-stone-400">
+                            {profile?.lastTable ? `T-${profile.lastTable}` : '—'}
+                          </td>
+                          <td className="py-3 px-4 text-stone-400">
+                            {profile?.deviceIds?.length ? `${profile.deviceIds.length} device(s)` : 'Phone only'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>
       )}
 
-      {/* TAB 2: DATABASE INSPECTOR */}
-      {activeTab === 'database' && (
+      {/* ========================================================================= */}
+      {/* TAB 4: TABLE QR GENERATOR & SYSTEM SETTINGS                               */}
+      {/* ========================================================================= */}
+      {activeTab === 'qrs' && (
         <div className="space-y-4">
           <div className="bg-stone-900 border border-stone-800 rounded-2xl p-5 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-stone-800">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-stone-800 border border-stone-700 flex items-center justify-center text-amber-400">
-                  <Database className="w-5 h-5" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-base font-bold text-white tracking-tight">PostgreSQL Database</h3>
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 flex items-center gap-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                      <span>Synced</span>
-                    </span>
-                  </div>
-                  <p className="text-xs text-stone-400 mt-0.5">
-                    Live row counts and recent orders across persisted tables.
-                  </p>
-                </div>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-white">Printable Table QR Codes</h3>
+                <p className="text-xs text-stone-400 mt-0.5">
+                  Each QR opens the menu directly for that table number.
+                </p>
               </div>
-
               <button
-                onClick={fetchDbDiagnostics}
-                disabled={isLoadingDb}
-                className="px-3.5 py-2 bg-stone-800 hover:bg-stone-700 text-stone-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors"
+                onClick={() => window.print()}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors self-start"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${isLoadingDb ? 'animate-spin' : ''}`} />
-                <span>Refresh Stats</span>
+                <Printer className="w-4 h-4" />
+                <span>Print All QRs</span>
               </button>
             </div>
 
-            <div className="p-3.5 bg-stone-950 border border-stone-800 rounded-xl flex items-start gap-3">
-              <Database className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-              <div className="text-xs text-stone-300 leading-relaxed">
-                <span className="font-bold text-white">Neon Cloud Console: </span>
-                Open <a href="https://console.neon.tech" target="_blank" rel="noreferrer" className="underline font-semibold text-amber-300 hover:text-white">console.neon.tech</a> to inspect <code className="text-amber-200">orders</code>, <code className="text-amber-200">menu_items</code>, and <code className="text-amber-200">loyalty_accounts</code> directly.
-              </div>
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+              <label className="text-xs font-semibold text-stone-400 shrink-0">Menu Base URL:</label>
+              <input
+                type="url"
+                value={qrBaseUrl}
+                onChange={e => setQrBaseUrl(e.target.value)}
+                className="flex-1 px-3 py-2 bg-stone-950 border border-stone-800 rounded-xl text-xs font-mono text-stone-200 focus:outline-none focus:border-emerald-500"
+              />
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="bg-stone-950 p-3.5 rounded-xl border border-stone-800">
-                <span className="text-[10px] uppercase font-bold text-stone-400">orders</span>
-                <div className="text-2xl font-black font-mono text-amber-400 mt-0.5">
-                  {dbData?.tableCounts?.orders ?? orders.length}
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+              {RESTAURANT_TABLES.map(table => (
+                <div
+                  key={table.id}
+                  className="bg-white text-stone-900 rounded-xl p-3.5 flex flex-col items-center text-center space-y-2"
+                >
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-amber-800">
+                    {RESTAURANT_INFO.name}
+                  </div>
+                  <div className="font-mono font-black text-base">TABLE {table.tableNumber}</div>
+                  {tableQrs[table.tableNumber] ? (
+                    <img
+                      src={tableQrs[table.tableNumber]}
+                      alt={`QR Code for Table ${table.tableNumber}`}
+                      className="w-28 h-28 object-contain"
+                    />
+                  ) : (
+                    <div className="w-28 h-28 bg-stone-100 rounded-lg flex items-center justify-center text-[10px] text-stone-400">
+                      Generating...
+                    </div>
+                  )}
+                  <div className="text-[10px] text-stone-500">{table.section}</div>
+                  {tableQrs[table.tableNumber] && (
+                    <a
+                      href={tableQrs[table.tableNumber]}
+                      download={`table-${table.tableNumber}-qr.png`}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-stone-700 hover:text-stone-950 underline"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>Download PNG</span>
+                    </a>
+                  )}
                 </div>
-                <span className="text-[10px] text-stone-500">Order records</span>
-              </div>
-
-              <div className="bg-stone-950 p-3.5 rounded-xl border border-stone-800">
-                <span className="text-[10px] uppercase font-bold text-stone-400">menu_items</span>
-                <div className="text-2xl font-black font-mono text-emerald-400 mt-0.5">
-                  {dbData?.tableCounts?.menu_items ?? menuItems.length}
-                </div>
-                <span className="text-[10px] text-stone-500">Menu dishes</span>
-              </div>
-
-              <div className="bg-stone-950 p-3.5 rounded-xl border border-stone-800">
-                <span className="text-[10px] uppercase font-bold text-stone-400">loyalty_accounts</span>
-                <div className="text-2xl font-black font-mono text-teal-400 mt-0.5">
-                  {dbData?.tableCounts?.loyalty_accounts ?? totalLoyaltyMembers}
-                </div>
-                <span className="text-[10px] text-stone-500">Registered wallets</span>
-              </div>
-
-              <div className="bg-stone-950 p-3.5 rounded-xl border border-stone-800">
-                <span className="text-[10px] uppercase font-bold text-stone-400">service_requests</span>
-                <div className="text-2xl font-black font-mono text-stone-200 mt-0.5">
-                  {dbData?.tableCounts?.service_requests ?? 0}
-                </div>
-                <span className="text-[10px] text-stone-500">Table calls</span>
-              </div>
+              ))}
             </div>
           </div>
 
-          <div className="bg-stone-900 border border-stone-800 rounded-2xl p-4 sm:p-5 space-y-3">
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <h4 className="text-sm font-bold text-white">Recent Orders</h4>
-              <span className="text-[10px] font-mono bg-stone-950 border border-stone-800 text-stone-400 px-2 py-0.5 rounded">
-                ORDER BY created_at DESC
+          {/* System Health & Reset */}
+          <div className="bg-stone-900 border border-stone-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-xs">
+              <span
+                className={`w-2.5 h-2.5 rounded-full ${
+                  systemStatus?.connected ? 'bg-emerald-500' : 'bg-amber-400'
+                }`}
+              />
+              <span className="text-stone-300">
+                Storage: <strong className="text-white">{systemStatus?.databaseType || 'Connected'}</strong>
               </span>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs text-stone-300">
-                <thead className="bg-stone-950 text-stone-400 font-bold uppercase text-[10px] border-b border-stone-800">
-                  <tr>
-                    <th className="py-2.5 px-3">Order ID</th>
-                    <th className="py-2.5 px-3">Table</th>
-                    <th className="py-2.5 px-3">Guest</th>
-                    <th className="py-2.5 px-3">Amount</th>
-                    <th className="py-2.5 px-3">Status</th>
-                    <th className="py-2.5 px-3">Payment</th>
-                    <th className="py-2.5 px-3">Time</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-stone-800">
-                  {(dbData?.recentOrders || orders.slice(0, 8)).map((o: any) => (
-                    <tr key={o.id} className="hover:bg-stone-950/60 transition-colors">
-                      <td className="py-2.5 px-3 font-mono font-bold text-amber-300">{o.id}</td>
-                      <td className="py-2.5 px-3 font-mono font-bold text-white">
-                        T-{o.tableNumber || o.table_number}
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <div className="font-semibold text-stone-200">
-                          {o.customerName || o.customer_name || 'Guest'}
-                        </div>
-                        <div className="font-mono text-[10px] text-stone-500">
-                          {o.customerPhone || o.customer_phone}
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3 font-mono font-bold text-emerald-400">
-                        ₹{(((o.totalPaise || o.total_paise) ?? 0) / 100).toFixed(0)}
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                            (o.orderStatus || o.order_status) === 'SERVED'
-                              ? 'bg-emerald-500/20 text-emerald-300'
-                              : (o.orderStatus || o.order_status) === 'WAITING_FOR_WAITER'
-                              ? 'bg-amber-500/20 text-amber-300'
-                              : 'bg-teal-500/20 text-teal-300'
-                          }`}
-                        >
-                          {o.orderStatus || o.order_status}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                            (o.paymentStatus || o.payment_status) === 'PAID'
-                              ? 'bg-emerald-500/20 text-emerald-300'
-                              : 'bg-stone-800 text-stone-400'
-                          }`}
-                        >
-                          {o.paymentStatus || o.payment_status}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3 text-[10px] text-stone-500">
-                        {new Date(o.createdAt || o.created_at).toLocaleTimeString([], {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <button
+              onClick={resetDemoData}
+              className="px-3.5 py-2 bg-stone-800 hover:bg-stone-700 text-stone-300 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors self-start"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Reset Demo Orders</span>
+            </button>
           </div>
         </div>
       )}
 
-      {/* TAB 3: ANALYTICS & OVERVIEW */}
-      {activeTab === 'overview' && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-            <div className="bg-stone-900 border border-stone-800 p-4 rounded-2xl">
-              <div className="flex items-center justify-between text-stone-400 text-xs mb-1">
-                <span>Settled Revenue</span>
-                <TrendingUp className="w-4 h-4 text-emerald-400" />
-              </div>
-              <div className="text-2xl font-bold font-mono text-emerald-400">
-                ₹{(totalRevenuePaise / 100).toFixed(0)}
-              </div>
-              <div className="text-[11px] text-stone-400 mt-1">
-                {paidOrders.length} settled orders
-              </div>
-            </div>
-
-            <div className="bg-stone-900 border border-stone-800 p-4 rounded-2xl">
-              <div className="flex items-center justify-between text-stone-400 text-xs mb-1">
-                <span>Active Orders</span>
-                <UtensilsCrossed className="w-4 h-4 text-amber-400" />
-              </div>
-              <div className="text-2xl font-bold font-mono text-amber-300">
-                {activeOrdersCount}
-              </div>
-              <div className="text-[11px] text-stone-400 mt-1">
-                Verification & kitchen prep
-              </div>
-            </div>
-
-            <div className="bg-stone-900 border border-stone-800 p-4 rounded-2xl">
-              <div className="flex items-center justify-between text-stone-400 text-xs mb-1">
-                <span>Loyalty Members</span>
-                <Award className="w-4 h-4 text-teal-400" />
-              </div>
-              <div className="text-2xl font-bold font-mono text-teal-300">
-                {totalLoyaltyMembers}
-              </div>
-              <div className="text-[11px] text-stone-400 mt-1">
-                Active stamp cards
-              </div>
-            </div>
-
-            <div className="bg-stone-900 border border-stone-800 p-4 rounded-2xl">
-              <div className="flex items-center justify-between text-stone-400 text-xs mb-1">
-                <span>Avg Verification</span>
-                <Clock className="w-4 h-4 text-stone-300" />
-              </div>
-              <div className="text-2xl font-bold font-mono text-stone-100">
-                38s
-              </div>
-              <div className="text-[11px] text-stone-400 mt-1">
-                Tableside response time
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-stone-900 border border-stone-800 rounded-2xl p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-bold text-white tracking-tight">Dining Room Floor (12 Tables)</h3>
-                <p className="text-xs text-stone-400">Live table occupancy across sections</p>
-              </div>
-              <button
-                onClick={resetDemoData}
-                className="px-3 py-1.5 bg-stone-800 hover:bg-stone-700 text-stone-300 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors"
-                title="Reset demo data to initial state"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Reset Demo Data</span>
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2.5">
-              {RESTAURANT_TABLES.map(table => {
-                const activeOrder = orders.find(
-                  o => o.tableNumber === table.tableNumber && o.orderStatus !== 'SERVED' && o.orderStatus !== 'REJECTED'
-                );
-                return (
-                  <div
-                    key={table.id}
-                    className={`p-3 rounded-xl border transition-colors ${
-                      activeOrder
-                        ? 'border-amber-600 bg-amber-600/10'
-                        : 'border-stone-800 bg-stone-950/60'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="font-mono font-bold text-sm text-white">T-{table.tableNumber}</span>
-                      <span
-                        className={`w-2 h-2 rounded-full ${
-                          activeOrder ? 'bg-amber-400' : 'bg-emerald-500'
-                        }`}
-                      />
-                    </div>
-                    <div className="text-[10px] text-stone-400 truncate">{table.section}</div>
-                    <div className="mt-2 pt-2 border-t border-stone-800 flex items-center justify-between text-[10px]">
-                      <span className="text-stone-500">{table.capacity} Seats</span>
-                      <span className={activeOrder ? 'font-bold text-amber-300 capitalize' : 'text-emerald-400 font-medium'}>
-                        {activeOrder ? activeOrder.orderStatus.toLowerCase() : 'Available'}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: ADD NEW DISH */}
+      {/* MODAL: ADD NEW DISH (WITH DRAG-AND-DROP + DROPDOWN PHOTO) */}
       {isAddModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-stone-950/75 backdrop-blur-xs animate-fade-in">
           <div className="relative w-full max-w-lg bg-stone-900 border border-stone-800 rounded-2xl p-5 sm:p-6 text-white shadow-xl max-h-[92vh] overflow-y-auto">
@@ -687,9 +934,15 @@ export const ManagerView: React.FC = () => {
               </div>
               <div>
                 <h3 className="text-lg font-bold text-white tracking-tight">Add New Dish</h3>
-                <p className="text-xs text-stone-400">Publishes immediately to the guest menu</p>
+                <p className="text-xs text-stone-400">Publishes immediately to guest table menus</p>
               </div>
             </div>
+
+            {formError && (
+              <div className="mb-3 p-3 bg-rose-950/40 border border-rose-700/60 rounded-xl text-xs text-rose-200">
+                {formError}
+              </div>
+            )}
 
             <form onSubmit={handleAddDishSubmit} className="space-y-4">
               <div>
@@ -731,6 +984,7 @@ export const ManagerView: React.FC = () => {
                   <input
                     type="number"
                     min="1"
+                    max="50000"
                     step="1"
                     value={addForm.priceRupees}
                     onChange={e => setAddForm({ ...addForm, priceRupees: e.target.value })}
@@ -804,38 +1058,10 @@ export const ManagerView: React.FC = () => {
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-stone-300 uppercase tracking-wider mb-1.5">
-                  Photo Preset (or custom URL)
-                </label>
-                <div className="grid grid-cols-4 gap-2">
-                  {PRESET_DISH_IMAGES.map((preset, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => setAddForm({ ...addForm, image: preset.url })}
-                      className={`relative rounded-xl overflow-hidden aspect-video border text-left p-1 transition-all ${
-                        addForm.image === preset.url
-                          ? 'border-amber-500 ring-2 ring-amber-500/40'
-                          : 'border-stone-800 opacity-60 hover:opacity-100'
-                      }`}
-                    >
-                      <img src={preset.url} alt={preset.name} className="w-full h-full object-cover rounded-lg" />
-                      <span className="absolute bottom-1 left-1 right-1 bg-black/75 text-[9px] text-white px-1 py-0.2 rounded truncate">
-                        {preset.name}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-
-                <input
-                  type="url"
-                  value={addForm.image}
-                  onChange={e => setAddForm({ ...addForm, image: e.target.value })}
-                  placeholder="Custom image URL (optional)"
-                  className="w-full mt-2 px-3 py-1.5 bg-stone-950 border border-stone-800 rounded-xl text-[11px] font-mono text-stone-300 focus:outline-none focus:border-amber-600"
-                />
-              </div>
+              <ImageDropzone
+                value={addForm.image}
+                onChange={nextUrl => setAddForm({ ...addForm, image: nextUrl })}
+              />
 
               <button
                 type="submit"
@@ -849,7 +1075,7 @@ export const ManagerView: React.FC = () => {
         </div>
       )}
 
-      {/* MODAL: EDIT DISH */}
+      {/* MODAL: EDIT DISH (WITH DRAG-AND-DROP + DROPDOWN PHOTO) */}
       {editingItem && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-stone-950/75 backdrop-blur-xs animate-fade-in">
           <div className="relative w-full max-w-lg bg-stone-900 border border-stone-800 rounded-2xl p-5 sm:p-6 text-white shadow-xl max-h-[92vh] overflow-y-auto">
@@ -866,9 +1092,15 @@ export const ManagerView: React.FC = () => {
               </div>
               <div>
                 <h3 className="text-lg font-bold text-white tracking-tight">Edit Dish: {editingItem.name}</h3>
-                <p className="text-xs text-stone-400">Update pricing, category, or description</p>
+                <p className="text-xs text-stone-400">Update pricing, category, photo, or description</p>
               </div>
             </div>
+
+            {formError && (
+              <div className="mb-3 p-3 bg-rose-950/40 border border-rose-700/60 rounded-xl text-xs text-rose-200">
+                {formError}
+              </div>
+            )}
 
             <form onSubmit={handleSaveEdit} className="space-y-4">
               <div>
@@ -909,6 +1141,7 @@ export const ManagerView: React.FC = () => {
                   <input
                     type="number"
                     min="1"
+                    max="50000"
                     step="1"
                     value={editPriceRupees}
                     onChange={e => setEditPriceRupees(e.target.value)}
@@ -980,6 +1213,8 @@ export const ManagerView: React.FC = () => {
                 />
               </div>
 
+              <ImageDropzone value={editImage} onChange={setEditImage} />
+
               <button
                 type="submit"
                 disabled={isSubmitting}
@@ -991,6 +1226,9 @@ export const ManagerView: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* MODAL: MENU SCANNER */}
+      <MenuScanModal isOpen={isScanModalOpen} onClose={() => setIsScanModalOpen(false)} />
     </div>
   );
 };

@@ -25,6 +25,16 @@ export interface MenuItem {
   addOns?: AddOnOption[];
 }
 
+export interface ScannedMenuDraft {
+  name: string;
+  category: CategoryId;
+  priceRupees: number;
+  description: string;
+  isVeg: boolean;
+  spicyLevel: 0 | 1 | 2 | 3;
+  image?: string;
+}
+
 export interface OrderItem {
   itemId: string;
   name: string;
@@ -37,12 +47,12 @@ export interface OrderItem {
 }
 
 export type OrderStatus =
-  | 'WAITING_FOR_WAITER' // Customer sent request; awaiting physical verification
-  | 'CONFIRMED'          // Waiter verified physically; entered kitchen queue
-  | 'PREPARING'          // Kitchen chef started preparation
-  | 'READY'              // Food prepared and plated at the kitchen pass
-  | 'SERVED'             // Delivered to the table
-  | 'REJECTED';          // Waiter rejected with stated reason
+  | 'WAITING_FOR_WAITER'
+  | 'CONFIRMED'
+  | 'PREPARING'
+  | 'READY'
+  | 'SERVED'
+  | 'REJECTED';
 
 export type PaymentStatus = 'UNPAID' | 'PAID' | 'REFUNDED';
 export type PaymentMethod = 'CASH' | 'UPI' | 'CARD';
@@ -67,14 +77,14 @@ export interface CashierActionRecord {
 }
 
 export interface RestaurantOrder {
-  id: string;             // e.g., "R1042"
-  tableNumber: string;    // e.g., "08"
+  id: string;
+  tableNumber: string;
   customerPhone: string;
   customerName?: string;
   customerEmail?: string;
   items: OrderItem[];
   subtotalPaise: number;
-  taxPaise: number;       // 5% GST
+  taxPaise: number;
   totalPaise: number;
   orderStatus: OrderStatus;
   paymentStatus: PaymentStatus;
@@ -108,10 +118,20 @@ export interface CustomerLoyalty {
   history: LoyaltyEvent[];
 }
 
+export interface CustomerProfile {
+  phone: string;
+  name: string;
+  email?: string;
+  deviceIds: string[];
+  lastTable?: string;
+  lastSeenAt: string;
+}
+
 export interface CustomerSession {
   phone: string;
   name?: string;
   email?: string;
+  deviceId?: string;
   rememberDevice: boolean;
   tableNumber: string;
   sessionStartedAt: string;
@@ -123,8 +143,8 @@ export interface StaffUser {
   id: string;
   name: string;
   role: StaffRole;
-  pin?: string;
   token?: string;
+  rememberDevice?: boolean;
 }
 
 export interface RestaurantTable {

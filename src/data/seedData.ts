@@ -1,10 +1,9 @@
-import { MenuItem, RestaurantOrder, StaffUser, RestaurantTable } from '../types/restaurant';
+import { MenuItem, StaffUser, RestaurantTable } from '../types/restaurant';
 
 export const RESTAURANT_INFO = {
   name: 'Saffron & Spice Bistro',
   tagline: 'Authentic Regional Flavours & Live Tandoor',
   address: '14 Royal Heritage Lane, City Center',
-  phone: '+91 98765 43210',
   gstNumber: '07AAAAA0000A1Z5',
   gstRate: 0.05, // 5% GST
   currencySymbol: '₹',
@@ -14,10 +13,10 @@ export const RESTAURANT_INFO = {
 };
 
 export const STAFF_USERS: StaffUser[] = [
-  { id: 'ST-W01', name: 'Rohan Sharma', role: 'waiter', pin: '1111' },
-  { id: 'ST-K01', name: 'Chef Sanjeev', role: 'kitchen', pin: '2222' },
-  { id: 'ST-C01', name: 'Priya Verma', role: 'cashier', pin: '3333' },
-  { id: 'ST-M01', name: 'Vikram Mehta (Owner)', role: 'manager', pin: '4444' },
+  { id: 'ST-W01', name: 'Rohan Sharma', role: 'waiter' },
+  { id: 'ST-K01', name: 'Chef Sanjeev', role: 'kitchen' },
+  { id: 'ST-C01', name: 'Priya Verma', role: 'cashier' },
+  { id: 'ST-M01', name: 'Vikram Mehta (Owner)', role: 'manager' },
 ];
 
 export const RESTAURANT_TABLES: RestaurantTable[] = [
@@ -252,166 +251,5 @@ export const INITIAL_MENU_ITEMS: MenuItem[] = [
     isAvailable: true,
     spicyLevel: 0,
     image: 'https://images.unsplash.com/photo-1541781774459-bb2af2f05b55?w=500&auto=format&fit=crop&q=80',
-  },
-];
-
-export const INITIAL_ORDERS: RestaurantOrder[] = [
-  {
-    id: 'R1038',
-    tableNumber: '04',
-    customerPhone: '+91 98201 12345',
-    customerName: 'Amit Verma',
-    items: [
-      {
-        itemId: 'M-STR-01',
-        name: 'Paneer Tikka',
-        quantity: 1,
-        selectedPortion: 'Regular (6 pcs)',
-        selectedAddOns: ['Special Mint Coriander Dip'],
-        itemPricePaise: 24000,
-        totalPricePaise: 24000,
-        notes: 'Make it extra crisp on the skewers please.',
-      },
-      {
-        itemId: 'M-MAIN-01',
-        name: 'Dal Tadka',
-        quantity: 1,
-        selectedAddOns: ['Desi Ghee Float'],
-        itemPricePaise: 21500,
-        totalPricePaise: 21500,
-        notes: 'Less spicy tadka.',
-      },
-      {
-        itemId: 'M-BRD-01',
-        name: 'Butter Naan',
-        quantity: 2,
-        selectedAddOns: [],
-        itemPricePaise: 5000,
-        totalPricePaise: 10000,
-      },
-    ],
-    subtotalPaise: 55500,
-    taxPaise: 2775,
-    totalPaise: 58275,
-    orderStatus: 'WAITING_FOR_WAITER', // Needs physical verification
-    paymentStatus: 'UNPAID',
-    createdAt: new Date(Date.now() - 4 * 60 * 1000).toISOString(),
-    stampAwarded: false,
-  },
-  {
-    id: 'R1039',
-    tableNumber: '06',
-    customerPhone: '+91 97110 54321',
-    customerName: 'Neha Kapoor',
-    items: [
-      {
-        itemId: 'M-MAIN-02',
-        name: 'Paneer Butter Masala',
-        quantity: 1,
-        selectedPortion: 'Regular (Serves 2)',
-        selectedAddOns: ['Amul Butter Cube'],
-        itemPricePaise: 28000,
-        totalPricePaise: 28000,
-      },
-      {
-        itemId: 'M-BRD-02',
-        name: 'Garlic Naan',
-        quantity: 3,
-        selectedAddOns: [],
-        itemPricePaise: 6500,
-        totalPricePaise: 19500,
-      },
-      {
-        itemId: 'M-BEV-02',
-        name: 'Mango Lassi',
-        quantity: 2,
-        selectedAddOns: [],
-        itemPricePaise: 11000,
-        totalPricePaise: 22000,
-      },
-    ],
-    subtotalPaise: 69500,
-    taxPaise: 3475,
-    totalPaise: 72975,
-    orderStatus: 'PREPARING', // In kitchen queue
-    paymentStatus: 'UNPAID',
-    createdAt: new Date(Date.now() - 14 * 60 * 1000).toISOString(),
-    waiterAction: {
-      staffId: 'ST-W01',
-      staffName: 'Rohan Sharma',
-      confirmedAt: new Date(Date.now() - 12 * 60 * 1000).toISOString(),
-    },
-    kitchenAction: {
-      startedAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
-    },
-    stampAwarded: false,
-  },
-  {
-    id: 'R1035',
-    tableNumber: '02',
-    customerPhone: '+91 99887 76655',
-    customerName: 'Kunal Sen',
-    items: [
-      {
-        itemId: 'M-STR-02',
-        name: 'Veg Spring Roll',
-        quantity: 1,
-        selectedAddOns: [],
-        itemPricePaise: 16000,
-        totalPricePaise: 16000,
-      },
-      {
-        itemId: 'M-MAIN-01',
-        name: 'Dal Tadka',
-        quantity: 1,
-        selectedAddOns: [],
-        itemPricePaise: 19000,
-        totalPricePaise: 19000,
-      },
-      {
-        itemId: 'M-BRD-03',
-        name: 'Jeera Rice',
-        quantity: 1,
-        selectedAddOns: [],
-        itemPricePaise: 14000,
-        totalPricePaise: 14000,
-      },
-      {
-        itemId: 'M-DES-01',
-        name: 'Gulab Jamun (2 Pcs)',
-        quantity: 1,
-        selectedAddOns: [],
-        itemPricePaise: 11000,
-        totalPricePaise: 11000,
-      },
-    ],
-    subtotalPaise: 60000,
-    taxPaise: 3000,
-    totalPaise: 63000,
-    orderStatus: 'SERVED',
-    paymentStatus: 'PAID',
-    paymentMethod: 'UPI',
-    createdAt: new Date(Date.now() - 48 * 60 * 1000).toISOString(),
-    waiterAction: {
-      staffId: 'ST-W01',
-      staffName: 'Rohan Sharma',
-      confirmedAt: new Date(Date.now() - 45 * 60 * 1000).toISOString(),
-    },
-    kitchenAction: {
-      startedAt: new Date(Date.now() - 42 * 60 * 1000).toISOString(),
-      readyAt: new Date(Date.now() - 25 * 60 * 1000).toISOString(),
-    },
-    cashierAction: {
-      cashierId: 'ST-C01',
-      cashierName: 'Priya Verma',
-      paidAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
-      tenderMethod: 'UPI',
-    },
-    stampAwarded: true,
-    review: {
-      rating: 5,
-      comment: 'Paneer was exceptionally fresh, and the waiter confirmed our order within 30 seconds. Brilliant experience!',
-      createdAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
-    },
   },
 ];

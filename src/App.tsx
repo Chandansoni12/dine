@@ -15,7 +15,6 @@ import { RESTAURANT_INFO } from './data/seedData';
 import {
   Lock,
   CheckCircle,
-  ChevronDown,
   Bell,
   LayoutDashboard,
   ChefHat,
@@ -28,7 +27,6 @@ import {
 const CustomerDineInApp: React.FC = () => {
   const {
     currentTable,
-    setCurrentTable,
     customerSession,
     getCustomerActiveOrder,
     activeStaff,
@@ -37,63 +35,78 @@ const CustomerDineInApp: React.FC = () => {
     orders,
   } = useRestaurant();
 
-  // Modals state
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isOrderStatusOpen, setIsOrderStatusOpen] = useState(false);
   const [isLoyaltyOpen, setIsLoyaltyOpen] = useState(false);
   const [isReviewOpen, setIsReviewOpen] = useState(false);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
   const [isStaffLoginOpen, setIsStaffLoginOpen] = useState(false);
-  const [showTablePicker, setShowTablePicker] = useState(false);
   const [targetStaffRole, setTargetStaffRole] = useState<StaffRole>('waiter');
 
-  // Handle URL Hash / query navigation to staff screens
+  // Handle URL Hash / query navigation cleanly (never bypasses staff auth)
   useEffect(() => {
     const handleNavigation = () => {
       const hash = (window.location.hash || '').toLowerCase();
       const search = new URLSearchParams(window.location.search);
       const roleParam = (search.get('role') || search.get('view') || '').toLowerCase();
 
-      if (hash === '#waiter' || roleParam === 'waiter') {
-        setTargetStaffRole('waiter');
+      const resolveRole = (): StaffRole | null => {
+        if (hash === '#waiter' || roleParam === 'waiter') return 'waiter';
+        if (hash === '#admin' || hash === '#manager' || roleParam === 'admin' || roleParam === 'manager') return 'manager';
+        if (hash === '#kitchen' || roleParam === 'kitchen') return 'kitchen';
+        if (hash === '#cashier' || roleParam === 'cashier') return 'cashier';
+        return null;
+      };
+
+      const requestedRole = resolveRole();
+      if (!requestedRole) return;
+
+      setTargetStaffRole(requestedRole);
+      if (activeStaff?.token && (activeStaff.role === requestedRole || activeStaff.role === 'manager')) {
         setIsStaffPortalOpen(true);
-        return;
-      }
-      if (hash === '#admin' || hash === '#manager' || roleParam === 'admin' || roleParam === 'manager') {
-        setTargetStaffRole('manager');
-        setIsStaffPortalOpen(true);
-        return;
-      }
-      if (hash === '#kitchen' || roleParam === 'kitchen') {
-        setTargetStaffRole('kitchen');
-        setIsStaffPortalOpen(true);
-        return;
-      }
-      if (hash === '#cashier' || roleParam === 'cashier') {
-        setTargetStaffRole('cashier');
-        setIsStaffPortalOpen(true);
-        return;
+      } else {
+        setIsStaffLoginOpen(true);
       }
     };
 
     handleNavigation();
     window.addEventListener('hashchange', handleNavigation);
     return () => window.removeEventListener('hashchange', handleNavigation);
-  }, [setIsStaffPortalOpen]);
-
-  // If staff is authenticated or portal is toggled open, render Staff Operations View
-  if (isStaffPortalOpen || activeStaff) {
-    return <StaffPortalContainer initialRole={targetStaffRole} />;
-  }
-
-  const activeOrder = getCustomerActiveOrder();
-  const publishedReviews = orders.filter(o => o.review);
+  }, [activeStaff?.token, activeStaff?.role, setIsStaffPortalOpen]);
 
   const openStaffRole = (role: StaffRole, hash: string) => {
     setTargetStaffRole(role);
     window.location.hash = hash;
-    setIsStaffLoginOpen(true);
+    if (activeStaff?.token && (activeStaff.role === role || activeStaff.role === 'manager')) {
+      setIsStaffPortalOpen(true);
+    } else {
+      setIsStaffLoginOpen(true);
+    }
   };
+
+  // Only render Staff Operations View when authenticated with a valid token
+  if (isStaffPortalOpen && activeStaff?.token) {
+    return (
+      <>
+        <StaffPortalContainer
+          initialRole={targetStaffRole}
+          onRequestRoleAuth={role => {
+            setTargetStaffRole(role);
+            setIsStaffLoginOpen(true);
+          }}
+        />
+        <StaffLoginModal
+          isOpen={isStaffLoginOpen}
+          onClose={() => setIsStaffLoginOpen(false)}
+          onSuccess={() => setIsStaffPortalOpen(true)}
+          initialRole={targetStaffRole}
+        />
+      </>
+    );
+  }
+
+  const activeOrder = getCustomerActiveOrder();
+  const publishedReviews = orders.filter(o => o.review);
 
   return (
     <div className="min-h-screen bg-[#FAF7F2] text-stone-900 flex flex-col font-sans selection:bg-amber-200/70 selection:text-stone-950">
@@ -104,73 +117,43 @@ const CustomerDineInApp: React.FC = () => {
         onOpenOrderStatus={() => setIsOrderStatusOpen(true)}
         onOpenLogin={() => setIsLoginModalOpen(true)}
         onOpenReview={() => setIsReviewOpen(true)}
-        onOpenStaffLogin={() => setIsStaffLoginOpen(true)}
+        onOpenStaffLogin={() => {
+          if (activeStaff?.token) {
+            setTargetStaffRole(activeStaff.role);
+            setIsStaffPortalOpen(true);
+          } else {
+            setIsStaffLoginOpen(true);
+          }
+        }}
       />
 
       {/* 2. Table Context & Hospitality Strip */}
       <section className="bg-[#F3ECE1]/80 border-b border-[#E7E0D6] py-4 px-4">
         <div className="max-w-5xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3.5">
-            <div className="relative">
-              <button
-                onClick={() => setShowTablePicker(p => !p)}
-                className="flex items-center gap-1.5 px-3.5 py-2 bg-white border border-stone-300 rounded-xl font-mono font-bold text-stone-900 text-xs hover:border-amber-700/60 transition-colors"
-                title="Change Table Number"
-              >
-                <span>TABLE {currentTable}</span>
-                <ChevronDown className="w-3.5 h-3.5 text-stone-500" />
-              </button>
-
-              {showTablePicker && (
-                <div className="absolute left-0 top-full mt-1.5 w-48 bg-white border border-stone-200 rounded-xl shadow-lg p-2 z-50 grid grid-cols-3 gap-1">
-                  {['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'].map(
-                    t => (
-                      <button
-                        key={t}
-                        onClick={() => {
-                          setCurrentTable(t);
-                          setShowTablePicker(false);
-                        }}
-                        className={`p-1.5 rounded-lg text-xs font-mono font-semibold transition-colors ${
-                          currentTable === t
-                            ? 'bg-amber-800 text-white'
-                            : 'hover:bg-stone-100 text-stone-700'
-                        }`}
-                      >
-                        T-{t}
-                      </button>
-                    )
-                  )}
-                </div>
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-sm font-bold text-stone-900">
+                {customerSession?.name ? `Welcome back, ${customerSession.name}` : `Welcome to Table ${currentTable}`}
+              </span>
+              {customerSession?.rememberDevice ? (
+                <span className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md font-medium flex items-center gap-1">
+                  <CheckCircle className="w-3 h-3 text-emerald-700" />
+                  <span>Device Remembered</span>
+                </span>
+              ) : (
+                <button
+                  onClick={() => setIsLoginModalOpen(true)}
+                  className="text-[11px] font-semibold text-amber-800 hover:text-amber-900 underline underline-offset-2"
+                >
+                  Sign in with phone for stamps
+                </button>
               )}
             </div>
-
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-sm font-bold text-stone-900">
-                  {customerSession?.name ? `Welcome back, ${customerSession.name}` : 'Welcome to your table'}
-                </span>
-                {customerSession?.rememberDevice ? (
-                  <span className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md font-medium flex items-center gap-1">
-                    <CheckCircle className="w-3 h-3 text-emerald-700" />
-                    <span>Checked In</span>
-                  </span>
-                ) : (
-                  <button
-                    onClick={() => setIsLoginModalOpen(true)}
-                    className="text-[11px] font-semibold text-amber-800 hover:text-amber-900 underline underline-offset-2"
-                  >
-                    Sign in for stamps
-                  </button>
-                )}
-              </div>
-              <p className="text-xs text-stone-600 mt-0.5">
-                Customize your dishes below — your server confirms every ticket tableside before firing.
-              </p>
-            </div>
+            <p className="text-xs text-stone-600 mt-0.5">
+              Customize your dishes below — your server confirms every ticket tableside before firing.
+            </p>
           </div>
 
-          {/* Active Order Tracker Callout */}
           {activeOrder && (
             <button
               onClick={() => setIsOrderStatusOpen(true)}
@@ -193,7 +176,7 @@ const CustomerDineInApp: React.FC = () => {
         </div>
       </section>
 
-      {/* 2B. Understated Operations Quick-Switch Strip */}
+      {/* 2B. Clean Operations Switcher Strip (No exposed PINs) */}
       <div className="bg-[#EBE3D5]/70 border-b border-[#E2D9C9] px-4 py-1.5">
         <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2 text-[11px]">
           <span className="text-stone-600 font-medium flex items-center gap-1.5">
@@ -201,34 +184,34 @@ const CustomerDineInApp: React.FC = () => {
             <span>{RESTAURANT_INFO.address}</span>
           </span>
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-stone-500 font-medium mr-1">Staff Views:</span>
+            <span className="text-stone-500 font-medium mr-1">Staff Terminals:</span>
             <button
               onClick={() => openStaffRole('waiter', '#waiter')}
               className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/80 hover:bg-white text-stone-800 border border-stone-300/80 font-semibold transition-colors"
             >
               <Bell className="w-3 h-3 text-amber-700" />
-              <span>Waiter (1111)</span>
+              <span>Waiter</span>
             </button>
             <button
               onClick={() => openStaffRole('kitchen', '#kitchen')}
               className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/80 hover:bg-white text-stone-800 border border-stone-300/80 font-semibold transition-colors"
             >
               <ChefHat className="w-3 h-3 text-teal-700" />
-              <span>Kitchen (2222)</span>
+              <span>Kitchen</span>
             </button>
             <button
               onClick={() => openStaffRole('cashier', '#cashier')}
               className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/80 hover:bg-white text-stone-800 border border-stone-300/80 font-semibold transition-colors"
             >
               <Receipt className="w-3 h-3 text-emerald-700" />
-              <span>Cashier (3333)</span>
+              <span>Cashier</span>
             </button>
             <button
               onClick={() => openStaffRole('manager', '#admin')}
               className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-stone-900 hover:bg-stone-800 text-stone-100 border border-stone-900 font-semibold transition-colors"
             >
               <LayoutDashboard className="w-3 h-3 text-amber-400" />
-              <span>Admin (4444)</span>
+              <span>Owner / Admin</span>
             </button>
           </div>
         </div>
@@ -238,7 +221,7 @@ const CustomerDineInApp: React.FC = () => {
       <main className="flex-1">
         <CustomerMenu onOpenCart={() => setIsCartOpen(true)} />
 
-        {/* 3B. Verified Guest Reviews Section */}
+        {/* Verified Guest Reviews */}
         <section className="max-w-5xl mx-auto px-4 pb-12 pt-2">
           <div className="bg-white rounded-2xl border border-[#E7E0D6] p-5 sm:p-7 space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-stone-100">
@@ -343,13 +326,18 @@ const CustomerDineInApp: React.FC = () => {
             <span className="text-stone-300">·</span>
             <button
               onClick={() => {
-                setTargetStaffRole('waiter');
-                setIsStaffLoginOpen(true);
+                if (activeStaff?.token) {
+                  setTargetStaffRole(activeStaff.role);
+                  setIsStaffPortalOpen(true);
+                } else {
+                  setTargetStaffRole('waiter');
+                  setIsStaffLoginOpen(true);
+                }
               }}
               className="flex items-center gap-1 text-stone-700 hover:text-stone-900 bg-stone-100 hover:bg-stone-200 border border-stone-200 px-2.5 py-1 rounded-lg font-semibold transition-colors"
             >
               <Lock className="w-3 h-3 text-stone-500" />
-              <span>Staff Access</span>
+              <span>{activeStaff?.token ? `Staff (${activeStaff.name.split(' ')[0]})` : 'Staff Access'}</span>
             </button>
           </div>
         </div>
@@ -396,12 +384,19 @@ const CustomerDineInApp: React.FC = () => {
         initialRole={targetStaffRole}
       />
 
-      {/* 6. Mobile Bottom Dock Navigation */}
+      {/* 6. Mobile Bottom Dock */}
       <MobileBottomDock
         onOpenCart={() => setIsCartOpen(true)}
         onOpenOrderStatus={() => setIsOrderStatusOpen(true)}
         onOpenLoyalty={() => setIsLoyaltyOpen(true)}
-        onOpenStaff={() => setIsStaffLoginOpen(true)}
+        onOpenStaff={() => {
+          if (activeStaff?.token) {
+            setTargetStaffRole(activeStaff.role);
+            setIsStaffPortalOpen(true);
+          } else {
+            setIsStaffLoginOpen(true);
+          }
+        }}
       />
     </div>
   );

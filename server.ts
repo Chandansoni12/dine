@@ -10,17 +10,15 @@ import {
   MenuItem,
   RestaurantOrder,
   CustomerLoyalty,
+  CustomerProfile,
   StaffRole,
   ServiceRequest,
   OrderItem,
   PaymentMethod,
+  CategoryId,
+  ScannedMenuDraft,
 } from './src/types/restaurant';
-import {
-  INITIAL_MENU_ITEMS,
-  INITIAL_ORDERS,
-  STAFF_USERS,
-  RESTAURANT_INFO,
-} from './src/data/seedData';
+import { STAFF_USERS, RESTAURANT_INFO } from './src/data/seedData';
 import {
   initDatabase,
   dbGetOrders,
@@ -37,6 +35,10 @@ import {
   dbResolveServiceRequest,
   dbResetDemo,
   dbGetDiagnostics,
+  dbGetCustomerByPhone,
+  dbGetCustomerByDeviceId,
+  dbUpsertCustomer,
+  dbGetAllCustomers,
 } from './src/db/database';
 
 dotenv.config();
@@ -47,23 +49,79 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
-app.use(express.json());
+app.use(express.json({ limit: '10mb' }));
 
 // Standard Security Headers
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('X-XSS-Protection', '1; mode=block');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   next();
 });
 
-// Health check endpoint for cloud hosting platforms (Render / Cloud Run)
+// Health check endpoint
 app.get(['/healthz', '/api/health'], (_req: Request, res: Response) => {
   res.status(200).json({ status: 'healthy', uptime: process.uptime(), timestamp: new Date().toISOString() });
 });
 
 // ==========================================
-// Security & Session Store
+// Validation & Sanitization Helpers
+// ==========================================
+function sanitizeText(str: any, maxLen: number = 250): string {
+  if (!str || typeof str !== 'string') return '';
+  return str.replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, maxLen);
+}
+
+function normalizePhone(raw: any): string {
+  if (!raw || typeof raw !== 'string') return '';
+  const cleaned = raw.trim().replace(/[\s\-()]/g, '');
+  const digitsOnly = cleaned.replace(/\D/g, '');
+  if (digitsOnly.length < 10 || digitsOnly.length > 15) return '';
+
+  if (cleaned.startsWith('+')) {
+    if (cleaned.startsWith('+91') && digitsOnly.length === 12) {
+      const local = digitsOnly.slice(2);
+      return `+91 ${local.slice(0, 5)} ${local.slice(5)}`;
+    }
+    return `+${digitsOnly}`;
+  }
+  if (digitsOnly.length === 12 && digitsOnly.startsWith('91')) {
+    const local = digitsOnly.slice(2);
+    return `+91 ${local.slice(0, 5)} ${local.slice(5)}`;
+  }
+  const withoutZero = digitsOnly.replace(/^0+/, '');
+  if (withoutZero.length === 10) {
+    return `+91 ${withoutZero.slice(0, 5)} ${withoutZero.slice(5)}`;
+  }
+  return `+${digitsOnly}`;
+}
+
+function isValidEmail(email: string): boolean {
+  if (!email) return true;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) && email.length <= 100;
+}
+
+function isValidImageUrlOrData(img: any): boolean {
+  if (!img || typeof img !== 'string') return false;
+  const trimmed = img.trim();
+  if (/^https?:\/\/.+/i.test(trimmed) && trimmed.length <= 1000) return true;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed) && trimmed.length <= 2_500_000) {
+    return true;
+  }
+  return false;
+}
+
+const DEFAULT_CATEGORY_IMAGES: Record<CategoryId, string> = {
+  starters: 'https://images.unsplash.com/photo-1599488615731-7e5c2823ff28?w=500&auto=format&fit=crop&q=80',
+  mains: 'https://images.unsplash.com/photo-1546833999-b9f581a1996d?w=500&auto=format&fit=crop&q=80',
+  breads: 'https://images.unsplash.com/photo-1626074353765-517a681e40be?w=500&auto=format&fit=crop&q=80',
+  beverages: 'https://images.unsplash.com/photo-1544787219-7f47ccb76574?w=500&auto=format&fit=crop&q=80',
+  desserts: 'https://images.unsplash.com/photo-1589301760014-d929f3979dbc?w=500&auto=format&fit=crop&q=80',
+};
+
+// ==========================================
+// Security & Session Store (Server-Only Secrets)
 // ==========================================
 interface StaffSession {
   staffId: string;
@@ -71,57 +129,107 @@ interface StaffSession {
   name: string;
   token: string;
   createdAt: number;
+  expiresAt: number;
 }
 const staffSessions = new Map<string, StaffSession>();
 
-// Issue a secure cryptographic token for staff session
-function createStaffToken(user: { id: string; role: StaffRole; name: string }): string {
+function getServerRolePin(role: StaffRole): string {
+  switch (role) {
+    case 'waiter':
+      return process.env.STAFF_WAITER_PIN || '1111';
+    case 'kitchen':
+      return process.env.STAFF_KITCHEN_PIN || '2222';
+    case 'cashier':
+      return process.env.STAFF_CASHIER_PIN || '3333';
+    case 'manager':
+      return process.env.STAFF_ADMIN_PIN || '4444';
+  }
+}
+
+function timingSafeMatch(input: string, expected: string): boolean {
+  const a = Buffer.from(input, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) {
+    // Perform dummy comparison to avoid length timing leaks
+    crypto.timingSafeEqual(b, b);
+    return false;
+  }
+  return crypto.timingSafeEqual(a, b);
+}
+
+function createStaffToken(user: { id: string; role: StaffRole; name: string }, rememberDevice: boolean): string {
   const token = `st_${crypto.randomBytes(24).toString('hex')}`;
+  const ttlMs = rememberDevice ? 7 * 24 * 60 * 60 * 1000 : 12 * 60 * 60 * 1000;
   staffSessions.set(token, {
     staffId: user.id,
     role: user.role,
     name: user.name,
     token,
     createdAt: Date.now(),
+    expiresAt: Date.now() + ttlMs,
   });
   return token;
 }
 
-// Input sanitizer to prevent Stored XSS attacks in dining notes & reviews
-function sanitizeText(str: any, maxLen: number = 250): string {
-  if (!str || typeof str !== 'string') return '';
-  return str.replace(/[<>]/g, '').trim().slice(0, maxLen);
+function getValidStaffSession(rawToken: string | null | undefined): StaffSession | null {
+  if (!rawToken || typeof rawToken !== 'string') return null;
+  const clean = rawToken.replace(/^Bearer\s+/i, '').trim();
+  const session = staffSessions.get(clean);
+  if (!session) return null;
+  if (Date.now() > session.expiresAt) {
+    staffSessions.delete(clean);
+    return null;
+  }
+  return session;
 }
 
-// IP-based rate limiting to prevent spam order flooding
+function extractStaffSession(req: Request): StaffSession | null {
+  const rawHeader = req.headers['authorization'] || req.headers['x-staff-token'];
+  if (typeof rawHeader !== 'string') return null;
+  return getValidStaffSession(rawHeader);
+}
+
+// Rate limiters
 const orderSubmissionTimestamps = new Map<string, number[]>();
 function isSpammingOrders(clientIp: string): boolean {
   const now = Date.now();
   const timestamps = (orderSubmissionTimestamps.get(clientIp) || []).filter(t => now - t < 60000);
-  if (timestamps.length >= 8) return true; // max 8 orders per minute per IP
+  if (timestamps.length >= 8) return true;
   timestamps.push(now);
   orderSubmissionTimestamps.set(clientIp, timestamps);
   return false;
 }
 
-// Staff Authorization Middleware
+const loginAttemptTimestamps = new Map<string, number[]>();
+function isRateLimitedLogin(clientIp: string): boolean {
+  const now = Date.now();
+  const timestamps = (loginAttemptTimestamps.get(clientIp) || []).filter(t => now - t < 5 * 60 * 1000);
+  if (timestamps.length >= 15) return true;
+  timestamps.push(now);
+  loginAttemptTimestamps.set(clientIp, timestamps);
+  return false;
+}
+
+const recallAttemptTimestamps = new Map<string, number[]>();
+function isRateLimitedRecall(clientIp: string): boolean {
+  const now = Date.now();
+  const timestamps = (recallAttemptTimestamps.get(clientIp) || []).filter(t => now - t < 5 * 60 * 1000);
+  if (timestamps.length >= 25) return true;
+  timestamps.push(now);
+  recallAttemptTimestamps.set(clientIp, timestamps);
+  return false;
+}
+
+// Strict Staff Authorization Middleware (no unauthenticated bypass)
 function requireStaffAuth(allowedRoles?: StaffRole[]) {
   return (req: Request, res: Response, next: NextFunction) => {
-    const rawHeader = req.headers['authorization'] || req.headers['x-staff-token'];
-    const token = typeof rawHeader === 'string' ? rawHeader.replace(/^Bearer\s+/i, '') : null;
-
-    if (!token) {
-      // In local development sandbox, allow with fallback for seamless UI operation
-      return next();
-    }
-
-    const session = staffSessions.get(token);
+    const session = extractStaffSession(req);
     if (!session) {
-      return res.status(401).json({ error: 'Invalid or expired staff session' });
+      return res.status(401).json({ error: 'Staff authentication required' });
     }
 
     if (allowedRoles && !allowedRoles.includes(session.role) && session.role !== 'manager') {
-      return res.status(403).json({ error: `Forbidden: role ${session.role} cannot perform this action` });
+      return res.status(403).json({ error: 'Insufficient permissions for this operation' });
     }
 
     (req as any).staff = session;
@@ -129,48 +237,45 @@ function requireStaffAuth(allowedRoles?: StaffRole[]) {
   };
 }
 
-// ==========================================
-// Authoritative Server State (Real-Time Hub)
-// ==========================================
-let serverOrders: RestaurantOrder[] = [...INITIAL_ORDERS];
-let serverMenuItems: MenuItem[] = [...INITIAL_MENU_ITEMS];
-let serverServiceRequests: ServiceRequest[] = [];
-let serverLoyaltyAccounts: Record<string, CustomerLoyalty> = {
-  '+91 98201 12345': {
-    phone: '+91 98201 12345',
-    stampsCount: 4,
-    threshold: RESTAURANT_INFO.stampTarget,
-    rewardTitle: RESTAURANT_INFO.stampReward,
-    history: [
-      { orderId: 'R1020', date: '2026-10-24', stampsDelta: 1, note: 'Dinner Order (₹540)' },
-      { orderId: 'R1025', date: '2026-10-27', stampsDelta: 1, note: 'Lunch Order (₹390)' },
-      { orderId: 'R1029', date: '2026-10-31', stampsDelta: 1, note: 'Family Platter (₹820)' },
-      { orderId: 'R1030', date: '2026-11-02', stampsDelta: 1, note: 'Bistro Special (₹460)' },
-    ],
-  },
-  '+91 99887 76655': {
-    phone: '+91 99887 76655',
-    stampsCount: 6,
-    threshold: RESTAURANT_INFO.stampTarget,
-    rewardTitle: RESTAURANT_INFO.stampReward,
-    history: [
-      { orderId: 'R1035', date: '2026-11-03', stampsDelta: 1, note: 'Tandoor Delight (₹630)' },
-    ],
-  },
-};
+// Privacy Helper: Strip guest phone numbers & emails when returning orders to non-staff clients
+function sanitizeOrderForPublic(order: RestaurantOrder): RestaurantOrder {
+  const firstName = (order.customerName || 'Guest').split(' ')[0];
+  return {
+    ...order,
+    customerPhone: '',
+    customerEmail: undefined,
+    customerName: firstName,
+  };
+}
 
 // ==========================================
 // Real-Time Server-Sent Events (SSE) Engine
 // ==========================================
-type SseClient = { id: number; res: Response };
+type SseClient = { id: number; res: Response; isStaff: boolean };
 const sseClients: SseClient[] = [];
 let nextClientId = 1;
 
 function broadcastSse(eventType: string, data: any) {
-  const payload = `event: ${eventType}\ndata: ${JSON.stringify(data)}\n\n`;
   for (let i = sseClients.length - 1; i >= 0; i--) {
+    const client = sseClients[i];
+    if (eventType === 'loyalty_updated' && !client.isStaff) {
+      // Never broadcast loyalty directory with phone numbers to public guest connections
+      continue;
+    }
+
+    let outbound = data;
+    if (!client.isStaff && eventType === 'orders_updated' && data?.orders) {
+      outbound = {
+        ...data,
+        orders: (data.orders as RestaurantOrder[]).map(sanitizeOrderForPublic),
+        newOrder: data.newOrder ? sanitizeOrderForPublic(data.newOrder) : undefined,
+        updatedOrder: data.updatedOrder ? sanitizeOrderForPublic(data.updatedOrder) : undefined,
+      };
+    }
+
+    const payload = `event: ${eventType}\ndata: ${JSON.stringify(outbound)}\n\n`;
     try {
-      sseClients[i].res.write(payload);
+      client.res.write(payload);
     } catch {
       sseClients.splice(i, 1);
     }
@@ -183,17 +288,17 @@ app.get('/api/events', (req: Request, res: Response) => {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache, no-transform',
     Connection: 'keep-alive',
-    'Access-Control-Allow-Origin': '*',
   });
 
+  const staffToken = typeof req.query.staffToken === 'string' ? req.query.staffToken : undefined;
+  const isStaff = Boolean(getValidStaffSession(staffToken));
+
   const clientId = nextClientId++;
-  const clientObj: SseClient = { id: clientId, res };
+  const clientObj: SseClient = { id: clientId, res, isStaff };
   sseClients.push(clientObj);
 
-  // Send initial connected confirmation
   res.write(`event: connected\ndata: ${JSON.stringify({ clientId, timestamp: new Date().toISOString() })}\n\n`);
 
-  // Periodic heartbeat to prevent mobile carrier timeout
   const heartbeat = setInterval(() => {
     try {
       res.write(': ping\n\n');
@@ -212,25 +317,186 @@ app.get('/api/events', (req: Request, res: Response) => {
 });
 
 // ==========================================
-// REST API: Bootstrap State for all Terminals
+// REST API: Bootstrap State (Privacy-Scoped)
 // ==========================================
-app.get('/api/bootstrap', async (_req: Request, res: Response) => {
+app.get('/api/bootstrap', async (req: Request, res: Response) => {
+  const staffSession = extractStaffSession(req);
   const orders = await dbGetOrders();
   const menuItems = await dbGetMenuItems();
   const serviceRequests = await dbGetServiceRequests();
-  const loyaltyAccounts = await dbGetLoyaltyAccounts();
 
-  res.json({
-    orders,
+  if (staffSession) {
+    const loyaltyAccounts = await dbGetLoyaltyAccounts();
+    const customers = await dbGetAllCustomers();
+    return res.json({
+      orders,
+      menuItems,
+      serviceRequests,
+      loyaltyAccounts,
+      customers,
+      restaurantInfo: RESTAURANT_INFO,
+    });
+  }
+
+  // Public guest view: never expose other guests' phone numbers, emails, or loyalty directory
+  const publicOrders = orders.map(sanitizeOrderForPublic);
+  const deviceId = typeof req.headers['x-device-id'] === 'string' ? req.headers['x-device-id'].trim() : '';
+
+  let rememberedCustomer: { phone: string; name: string; email?: string } | null = null;
+  let rememberedLoyalty: CustomerLoyalty | null = null;
+
+  if (deviceId && deviceId.length >= 10) {
+    const profile = await dbGetCustomerByDeviceId(deviceId);
+    if (profile) {
+      rememberedCustomer = {
+        phone: profile.phone,
+        name: profile.name,
+        email: profile.email,
+      };
+      const allLoyalty = await dbGetLoyaltyAccounts();
+      rememberedLoyalty = allLoyalty[profile.phone] || {
+        phone: profile.phone,
+        stampsCount: 0,
+        threshold: RESTAURANT_INFO.stampTarget,
+        rewardTitle: RESTAURANT_INFO.stampReward,
+        history: [],
+      };
+    }
+  }
+
+  return res.json({
+    orders: publicOrders,
     menuItems,
-    serviceRequests,
-    loyaltyAccounts,
+    serviceRequests: serviceRequests.filter(s => s.status === 'pending').map(s => ({ ...s })),
+    loyaltyAccounts: rememberedLoyalty && rememberedCustomer ? { [rememberedCustomer.phone]: rememberedLoyalty } : {},
+    rememberedCustomer,
     restaurantInfo: RESTAURANT_INFO,
   });
 });
 
 // ==========================================
-// REST API: Order Management (Hardened & Authoritative)
+// REST API: Customer Device & Phone Recall
+// ==========================================
+app.post('/api/customers/recall', async (req: Request, res: Response) => {
+  const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+  if (isRateLimitedRecall(clientIp)) {
+    return res.status(429).json({ error: 'Too many lookup requests. Please wait a moment.' });
+  }
+
+  const rawPhone = typeof req.body.phone === 'string' ? req.body.phone : '';
+  const deviceId = typeof req.body.deviceId === 'string' ? sanitizeText(req.body.deviceId, 80) : '';
+  const tableNumber = typeof req.body.tableNumber === 'string' ? sanitizeText(req.body.tableNumber, 4).padStart(2, '0') : undefined;
+  const rememberDevice = Boolean(req.body.rememberDevice);
+
+  let profile: CustomerProfile | null = null;
+
+  if (rawPhone) {
+    const normalized = normalizePhone(rawPhone);
+    if (!normalized) {
+      return res.status(400).json({ error: 'Please enter a valid 10-digit mobile number.' });
+    }
+    profile = await dbGetCustomerByPhone(normalized);
+  } else if (deviceId && deviceId.length >= 10) {
+    profile = await dbGetCustomerByDeviceId(deviceId);
+  }
+
+  if (!profile) {
+    return res.json({ found: false });
+  }
+
+  if (rememberDevice && deviceId && !profile.deviceIds.includes(deviceId)) {
+    profile = {
+      ...profile,
+      deviceIds: [deviceId, ...profile.deviceIds].slice(0, 5),
+      lastTable: tableNumber || profile.lastTable,
+      lastSeenAt: new Date().toISOString(),
+    };
+    await dbUpsertCustomer(profile);
+  }
+
+  const loyaltyAccounts = await dbGetLoyaltyAccounts();
+  const loyalty = loyaltyAccounts[profile.phone] || {
+    phone: profile.phone,
+    stampsCount: 0,
+    threshold: RESTAURANT_INFO.stampTarget,
+    rewardTitle: RESTAURANT_INFO.stampReward,
+    history: [],
+  };
+
+  return res.json({
+    found: true,
+    profile: {
+      phone: profile.phone,
+      name: profile.name,
+      email: profile.email || '',
+    },
+    loyalty,
+  });
+});
+
+app.post('/api/customers/checkin', async (req: Request, res: Response) => {
+  const rawPhone = typeof req.body.phone === 'string' ? req.body.phone : '';
+  const rawName = typeof req.body.name === 'string' ? req.body.name : '';
+  const rawEmail = typeof req.body.email === 'string' ? req.body.email : '';
+  const deviceId = typeof req.body.deviceId === 'string' ? sanitizeText(req.body.deviceId, 80) : '';
+  const rememberDevice = Boolean(req.body.rememberDevice);
+  const tableNumber = sanitizeText(String(req.body.tableNumber || '01'), 4).padStart(2, '0');
+
+  const phone = normalizePhone(rawPhone);
+  if (!phone) {
+    return res.status(400).json({ error: 'Please enter a valid 10-digit mobile number.' });
+  }
+
+  const name = sanitizeText(rawName, 50);
+  if (name.length < 2 || /^\d+$/.test(name)) {
+    return res.status(400).json({ error: 'Please enter your full name (2-50 characters).' });
+  }
+
+  const email = sanitizeText(rawEmail, 100);
+  if (!isValidEmail(email)) {
+    return res.status(400).json({ error: 'Please enter a valid email address.' });
+  }
+
+  const existing = await dbGetCustomerByPhone(phone);
+  let deviceIds = existing?.deviceIds || [];
+  if (deviceId && deviceId.length >= 10) {
+    if (rememberDevice) {
+      deviceIds = [deviceId, ...deviceIds.filter(d => d !== deviceId)].slice(0, 5);
+    } else {
+      deviceIds = deviceIds.filter(d => d !== deviceId);
+    }
+  }
+
+  const savedProfile = await dbUpsertCustomer({
+    phone,
+    name,
+    email: email || existing?.email || '',
+    deviceIds,
+    lastTable: tableNumber,
+    lastSeenAt: new Date().toISOString(),
+  });
+
+  const loyaltyAccounts = await dbGetLoyaltyAccounts();
+  const loyalty = loyaltyAccounts[phone] || {
+    phone,
+    stampsCount: 0,
+    threshold: RESTAURANT_INFO.stampTarget,
+    rewardTitle: RESTAURANT_INFO.stampReward,
+    history: [],
+  };
+
+  return res.json({
+    profile: {
+      phone: savedProfile.phone,
+      name: savedProfile.name,
+      email: savedProfile.email || '',
+    },
+    loyalty,
+  });
+});
+
+// ==========================================
+// REST API: Order Management
 // ==========================================
 app.post('/api/orders', async (req: Request, res: Response) => {
   const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
@@ -244,10 +510,14 @@ app.post('/api/orders', async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'Missing required order details' });
   }
 
+  const normalizedPhone = normalizePhone(customerPhone);
+  if (!normalizedPhone) {
+    return res.status(400).json({ error: 'A valid customer phone number is required to place an order.' });
+  }
+
   const currentMenuItems = await dbGetMenuItems();
   const currentOrders = await dbGetOrders();
 
-  // 1. Authoritative Server-Side Pricing & 86 Stock Verification
   let calculatedSubtotalPaise = 0;
   const validatedItems: OrderItem[] = [];
 
@@ -259,13 +529,12 @@ app.post('/api/orders', async (req: Request, res: Response) => {
 
     if (!menuItem.isAvailable) {
       return res.status(400).json({
-        error: `"${menuItem.name}" is currently 86'd (Sold Out). Please remove it from your cart.`,
+        error: `"${menuItem.name}" is currently sold out. Please remove it from your order.`,
       });
     }
 
     let lineUnitPricePaise = menuItem.pricePaise;
 
-    // Validate portion option
     if (rawItem.selectedPortion && menuItem.portionOptions) {
       const portion = menuItem.portionOptions.find(p => p.name === rawItem.selectedPortion);
       if (portion) {
@@ -273,7 +542,6 @@ app.post('/api/orders', async (req: Request, res: Response) => {
       }
     }
 
-    // Validate selected add-ons
     const validatedAddOns: string[] = [];
     if (Array.isArray(rawItem.selectedAddOns) && menuItem.addOns) {
       for (const addOnName of rawItem.selectedAddOns) {
@@ -306,15 +574,14 @@ app.post('/api/orders', async (req: Request, res: Response) => {
 
   const orderNumber = `R${1040 + currentOrders.length + 1}`;
   const cleanTable = sanitizeText(String(tableNumber), 4).padStart(2, '0');
-  const cleanPhone = sanitizeText(String(customerPhone || '+91 98201 12345'), 18);
-  const cleanName = sanitizeText(String(customerName || 'Guest Diner'), 40);
-  const cleanEmail = sanitizeText(String(customerEmail || ''), 80);
+  const cleanName = sanitizeText(String(customerName || 'Guest Diner'), 50);
+  const cleanEmail = sanitizeText(String(customerEmail || ''), 100);
   const cleanGeneralNotes = sanitizeText(notes || '', 180);
 
   const newOrder: RestaurantOrder = {
     id: orderNumber,
     tableNumber: cleanTable,
-    customerPhone: cleanPhone,
+    customerPhone: normalizedPhone,
     customerName: cleanName,
     customerEmail: cleanEmail,
     items: validatedItems.map(item => ({
@@ -326,7 +593,7 @@ app.post('/api/orders', async (req: Request, res: Response) => {
     subtotalPaise: calculatedSubtotalPaise,
     taxPaise,
     totalPaise,
-    orderStatus: 'WAITING_FOR_WAITER', // Physical verification gate
+    orderStatus: 'WAITING_FOR_WAITER',
     paymentStatus: 'UNPAID',
     createdAt: new Date().toISOString(),
     stampAwarded: false,
@@ -336,15 +603,13 @@ app.post('/api/orders', async (req: Request, res: Response) => {
   const updatedOrders = await dbGetOrders();
   broadcastSse('orders_updated', { orders: updatedOrders, newOrder });
 
-  return res.status(201).json(newOrder);
+  return res.status(201).json(sanitizeOrderForPublic(newOrder));
 });
 
-// Waiter confirms order (Requires Waiter or Manager Auth)
+// Waiter confirms order
 app.patch('/api/orders/:id/confirm', requireStaffAuth(['waiter', 'manager']), async (req: Request, res: Response) => {
   const { id } = req.params;
   const staff = (req as any).staff;
-  const staffId = staff?.staffId || req.body.staffId || 'ST-W01';
-  const staffName = staff?.name || req.body.staffName || 'Floor Waiter';
 
   const orders = await dbGetOrders();
   const index = orders.findIndex(o => o.id === id);
@@ -354,8 +619,8 @@ app.patch('/api/orders/:id/confirm', requireStaffAuth(['waiter', 'manager']), as
     ...orders[index],
     orderStatus: 'CONFIRMED',
     waiterAction: {
-      staffId,
-      staffName,
+      staffId: staff.staffId,
+      staffName: staff.name,
       confirmedAt: new Date().toISOString(),
     },
   };
@@ -370,8 +635,6 @@ app.patch('/api/orders/:id/confirm', requireStaffAuth(['waiter', 'manager']), as
 app.patch('/api/orders/:id/reject', requireStaffAuth(['waiter', 'manager']), async (req: Request, res: Response) => {
   const { id } = req.params;
   const staff = (req as any).staff;
-  const staffId = staff?.staffId || req.body.staffId || 'ST-W01';
-  const staffName = staff?.name || req.body.staffName || 'Floor Waiter';
   const reason = sanitizeText(req.body.reason || 'Floor verification failed', 150);
 
   const orders = await dbGetOrders();
@@ -382,8 +645,8 @@ app.patch('/api/orders/:id/reject', requireStaffAuth(['waiter', 'manager']), asy
     ...orders[index],
     orderStatus: 'REJECTED',
     waiterAction: {
-      staffId,
-      staffName,
+      staffId: staff.staffId,
+      staffName: staff.name,
       confirmedAt: new Date().toISOString(),
       rejectionReason: reason,
     },
@@ -462,8 +725,9 @@ app.post('/api/orders/:id/pay', requireStaffAuth(['cashier', 'manager']), async 
   const { id } = req.params;
   const staff = (req as any).staff;
   const { method } = req.body;
-  const cashierId = staff?.staffId || req.body.cashierId || 'ST-C01';
-  const cashierName = staff?.name || req.body.cashierName || 'Cashier Desk';
+  if (!['CASH', 'UPI', 'CARD'].includes(method)) {
+    return res.status(400).json({ error: 'Invalid payment method' });
+  }
 
   const orders = await dbGetOrders();
   const index = orders.findIndex(o => o.id === id);
@@ -477,8 +741,8 @@ app.post('/api/orders/:id/pay', requireStaffAuth(['cashier', 'manager']), async 
     paymentStatus: 'PAID',
     paymentMethod: method as PaymentMethod,
     cashierAction: {
-      cashierId,
-      cashierName,
+      cashierId: staff.staffId,
+      cashierName: staff.name,
       paidAt: new Date().toISOString(),
       tenderMethod: method as PaymentMethod,
     },
@@ -487,7 +751,6 @@ app.post('/api/orders/:id/pay', requireStaffAuth(['cashier', 'manager']), async 
 
   await dbSaveOrder(updatedOrder);
 
-  // Award stamp to loyalty ledger
   let loyaltyResult = null;
   if (isEligibleForStamp && order.customerPhone) {
     const accounts = await dbGetLoyaltyAccounts();
@@ -524,11 +787,12 @@ app.post('/api/orders/:id/pay', requireStaffAuth(['cashier', 'manager']), async 
   return res.json({ order: updatedOrder, loyalty: loyaltyResult });
 });
 
-// Customer review submission (Sanitized)
+// Customer review submission
 app.post('/api/orders/:id/review', async (req: Request, res: Response) => {
   const { id } = req.params;
   const rating = Math.max(1, Math.min(5, Math.floor(Number(req.body.rating) || 5)));
   const comment = sanitizeText(req.body.comment || '', 500);
+  if (!comment) return res.status(400).json({ error: 'Please write a short review message.' });
 
   const orders = await dbGetOrders();
   const index = orders.findIndex(o => o.id === id);
@@ -546,7 +810,7 @@ app.post('/api/orders/:id/review', async (req: Request, res: Response) => {
   await dbSaveOrder(updatedOrder);
   const allOrders = await dbGetOrders();
   broadcastSse('orders_updated', { orders: allOrders, updatedOrder });
-  return res.json(updatedOrder);
+  return res.json(sanitizeOrderForPublic(updatedOrder));
 });
 
 // Customer service requests
@@ -579,7 +843,9 @@ app.patch('/api/service-calls/:id/resolve', requireStaffAuth(['waiter', 'manager
   return res.json({ success: true, serviceRequests: allCalls });
 });
 
-// Menu Stock-out (86) Toggle
+// ==========================================
+// Menu Management & Menu Scanner (Authenticated)
+// ==========================================
 app.patch('/api/menu/:id/availability', requireStaffAuth(['manager', 'kitchen']), async (req: Request, res: Response) => {
   const { id } = req.params;
   const { isAvailable } = req.body;
@@ -592,30 +858,47 @@ app.patch('/api/menu/:id/availability', requireStaffAuth(['manager', 'kitchen'])
   return res.json(updatedItem);
 });
 
-// Admin Add New Menu Item
-app.post('/api/menu', requireStaffAuth(['manager']), async (req: Request, res: Response) => {
-  const { name, category, description, pricePaise, isVeg, spicyLevel, image, portionOptions, addOns } = req.body;
+function buildValidatedMenuItem(raw: any, indexOffset = 0): MenuItem | null {
+  const name = sanitizeText(raw.name, 60);
+  const category = ['starters', 'mains', 'breads', 'beverages', 'desserts'].includes(raw.category)
+    ? (raw.category as CategoryId)
+    : 'mains';
+  const pricePaise =
+    typeof raw.pricePaise === 'number'
+      ? Math.round(raw.pricePaise)
+      : typeof raw.priceRupees === 'number'
+      ? Math.round(raw.priceRupees * 100)
+      : 0;
 
-  if (!name || !category || typeof pricePaise !== 'number') {
-    return res.status(400).json({ error: 'Missing required dish details (name, category, price)' });
+  if (name.length < 2 || !Number.isFinite(pricePaise) || pricePaise < 100 || pricePaise > 5_000_000) {
+    return null;
   }
 
-  const categoryPrefix = String(category).slice(0, 3).toUpperCase();
-  const newItemId = `M-${categoryPrefix}-${Date.now().toString().slice(-4)}`;
+  const spicyLevel = [0, 1, 2, 3].includes(Number(raw.spicyLevel)) ? (Number(raw.spicyLevel) as 0 | 1 | 2 | 3) : 0;
+  const image = isValidImageUrlOrData(raw.image) ? raw.image.trim() : DEFAULT_CATEGORY_IMAGES[category];
+  const categoryPrefix = category.slice(0, 3).toUpperCase();
+  const id = `M-${categoryPrefix}-${Date.now().toString().slice(-4)}${indexOffset ? `-${indexOffset}` : ''}`;
 
-  const cleanItem: MenuItem = {
-    id: newItemId,
-    name: sanitizeText(name, 60),
-    category: ['starters', 'mains', 'breads', 'beverages', 'desserts'].includes(category) ? category : 'starters',
-    description: sanitizeText(description || '', 250),
-    pricePaise: Math.max(100, Math.floor(pricePaise)),
-    isVeg: Boolean(isVeg),
+  return {
+    id,
+    name,
+    category,
+    description: sanitizeText(raw.description || 'Freshly prepared to order.', 250),
+    pricePaise,
+    isVeg: raw.isVeg !== false,
     isAvailable: true,
-    spicyLevel: [0, 1, 2, 3].includes(spicyLevel) ? spicyLevel : 0,
-    image: image && typeof image === 'string' ? image.trim() : 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=500&auto=format&fit=crop&q=80',
-    portionOptions: Array.isArray(portionOptions) ? portionOptions : [],
-    addOns: Array.isArray(addOns) ? addOns : [],
+    spicyLevel,
+    image,
+    portionOptions: Array.isArray(raw.portionOptions) ? raw.portionOptions : [],
+    addOns: Array.isArray(raw.addOns) ? raw.addOns : [],
   };
+}
+
+app.post('/api/menu', requireStaffAuth(['manager']), async (req: Request, res: Response) => {
+  const cleanItem = buildValidatedMenuItem(req.body);
+  if (!cleanItem) {
+    return res.status(400).json({ error: 'Invalid dish name, category, or price (₹1–₹50,000).' });
+  }
 
   const savedItem = await dbAddMenuItem(cleanItem);
   const allItems = await dbGetMenuItems();
@@ -623,19 +906,57 @@ app.post('/api/menu', requireStaffAuth(['manager']), async (req: Request, res: R
   return res.status(201).json(savedItem);
 });
 
-// Admin Edit Menu Item
+app.post('/api/menu/bulk', requireStaffAuth(['manager']), async (req: Request, res: Response) => {
+  const items = Array.isArray(req.body.items) ? req.body.items : [];
+  if (items.length === 0 || items.length > 60) {
+    return res.status(400).json({ error: 'Provide between 1 and 60 dishes to publish.' });
+  }
+
+  const savedItems: MenuItem[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const clean = buildValidatedMenuItem(items[i], i + 1);
+    if (clean) {
+      const saved = await dbAddMenuItem(clean);
+      savedItems.push(saved);
+    }
+  }
+
+  if (savedItems.length === 0) {
+    return res.status(400).json({ error: 'No valid dishes found in submission.' });
+  }
+
+  const allItems = await dbGetMenuItems();
+  broadcastSse('menu_updated', { menuItems: allItems });
+  return res.status(201).json({ addedCount: savedItems.length, items: savedItems });
+});
+
 app.put('/api/menu/:id', requireStaffAuth(['manager']), async (req: Request, res: Response) => {
   const { id } = req.params;
   const updates: Partial<MenuItem> = {};
 
-  if (req.body.name) updates.name = sanitizeText(req.body.name, 60);
-  if (req.body.category) updates.category = req.body.category;
+  if (req.body.name !== undefined) {
+    const cleanName = sanitizeText(req.body.name, 60);
+    if (cleanName.length < 2) return res.status(400).json({ error: 'Dish name must be at least 2 characters.' });
+    updates.name = cleanName;
+  }
+  if (req.body.category && ['starters', 'mains', 'breads', 'beverages', 'desserts'].includes(req.body.category)) {
+    updates.category = req.body.category;
+  }
   if (req.body.description !== undefined) updates.description = sanitizeText(req.body.description, 250);
-  if (typeof req.body.pricePaise === 'number') updates.pricePaise = Math.max(100, Math.floor(req.body.pricePaise));
+  if (typeof req.body.pricePaise === 'number') {
+    if (req.body.pricePaise < 100 || req.body.pricePaise > 5_000_000) {
+      return res.status(400).json({ error: 'Price must be between ₹1 and ₹50,000.' });
+    }
+    updates.pricePaise = Math.round(req.body.pricePaise);
+  }
   if (typeof req.body.isVeg === 'boolean') updates.isVeg = req.body.isVeg;
   if (typeof req.body.isAvailable === 'boolean') updates.isAvailable = req.body.isAvailable;
-  if (typeof req.body.spicyLevel === 'number') updates.spicyLevel = req.body.spicyLevel;
-  if (req.body.image) updates.image = req.body.image.trim();
+  if (typeof req.body.spicyLevel === 'number' && [0, 1, 2, 3].includes(req.body.spicyLevel)) {
+    updates.spicyLevel = req.body.spicyLevel;
+  }
+  if (req.body.image !== undefined && isValidImageUrlOrData(req.body.image)) {
+    updates.image = req.body.image.trim();
+  }
   if (Array.isArray(req.body.portionOptions)) updates.portionOptions = req.body.portionOptions;
   if (Array.isArray(req.body.addOns)) updates.addOns = req.body.addOns;
 
@@ -647,7 +968,6 @@ app.put('/api/menu/:id', requireStaffAuth(['manager']), async (req: Request, res
   return res.json(updatedItem);
 });
 
-// Admin Delete Menu Item
 app.delete('/api/menu/:id', requireStaffAuth(['manager']), async (req: Request, res: Response) => {
   const { id } = req.params;
   const success = await dbDeleteMenuItem(id);
@@ -658,27 +978,87 @@ app.delete('/api/menu/:id', requireStaffAuth(['manager']), async (req: Request, 
   return res.json({ success: true, deletedId: id });
 });
 
-// Staff PIN Authentication (Generates Session Token)
+// ==========================================
+// Staff Authentication (Server-Only Secrets)
+// ==========================================
 app.post('/api/auth/staff-login', (req: Request, res: Response) => {
-  const { pin, preferredRole } = req.body;
-  const matched = STAFF_USERS.find(s => s.pin === pin && (!preferredRole || s.role === preferredRole));
-  if (matched) {
-    const token = createStaffToken(matched);
+  const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+  if (isRateLimitedLogin(clientIp)) {
+    return res.status(429).json({
+      success: false,
+      message: 'Too many failed sign-in attempts. Please wait a few minutes.',
+    });
+  }
+
+  const pin = typeof req.body.pin === 'string' ? req.body.pin.trim() : '';
+  const preferredRole = req.body.preferredRole as StaffRole | undefined;
+  const rememberDevice = Boolean(req.body.rememberDevice);
+
+  if (!pin || pin.length < 4 || pin.length > 32) {
+    return res.status(400).json({
+      success: false,
+      message: 'Please enter a valid 4+ character staff PIN or passcode.',
+    });
+  }
+
+  const candidateRoles: StaffRole[] =
+    preferredRole && ['waiter', 'kitchen', 'cashier', 'manager'].includes(preferredRole)
+      ? [preferredRole]
+      : ['waiter', 'kitchen', 'cashier', 'manager'];
+
+  let matchedRole: StaffRole | null = null;
+  for (const role of candidateRoles) {
+    if (timingSafeMatch(pin, getServerRolePin(role))) {
+      matchedRole = role;
+      break;
+    }
+  }
+
+  if (matchedRole) {
+    const staffMeta = STAFF_USERS.find(u => u.role === matchedRole)!;
+    const token = createStaffToken(staffMeta, rememberDevice);
     return res.json({
       success: true,
       token,
       user: {
-        id: matched.id,
-        name: matched.name,
-        role: matched.role,
+        id: staffMeta.id,
+        name: staffMeta.name,
+        role: staffMeta.role,
         token,
+        rememberDevice,
       },
     });
   }
+
   return res.status(401).json({
     success: false,
-    message: 'Invalid Staff PIN. Valid PINs: 1111 (Waiter), 2222 (Kitchen), 3333 (Cashier), 4444 (Owner/Admin).',
+    message: 'Incorrect PIN or passcode. Please check with your floor manager.',
   });
+});
+
+app.get('/api/auth/staff-verify', (req: Request, res: Response) => {
+  const session = extractStaffSession(req);
+  if (!session) {
+    return res.status(401).json({ valid: false });
+  }
+  return res.json({
+    valid: true,
+    user: {
+      id: session.staffId,
+      name: session.name,
+      role: session.role,
+      token: session.token,
+    },
+  });
+});
+
+app.post('/api/auth/staff-logout', (req: Request, res: Response) => {
+  const rawHeader = req.headers['authorization'] || req.headers['x-staff-token'];
+  if (typeof rawHeader === 'string') {
+    const clean = rawHeader.replace(/^Bearer\s+/i, '').trim();
+    staffSessions.delete(clean);
+  }
+  res.json({ success: true });
 });
 
 // Reset demo data
@@ -693,24 +1073,26 @@ app.post('/api/admin/reset-demo', requireStaffAuth(['manager']), async (_req: Re
   res.json({ success: true });
 });
 
-// Admin Neon Database Diagnostics & Live Inspector
+// Admin Diagnostics (Staff-Only)
 app.get('/api/admin/db-status', requireStaffAuth(['manager']), async (_req: Request, res: Response) => {
   try {
     const diagnostics = await dbGetDiagnostics();
     res.json(diagnostics);
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to inspect database status' });
+  } catch {
+    res.status(500).json({ error: 'Failed to load diagnostics' });
   }
 });
 
 // ==========================================
-// Config & AI Review Generation (Hardened)
+// AI Client & Smart Menu Scanner (Gemini -> Groq Fallback)
 // ==========================================
-const apiKey = process.env.GEMINI_API_KEY || '';
-const ai = apiKey
+const geminiApiKey = process.env.GEMINI_API_KEY || '';
+const groqApiKey = process.env.GROQ_API_KEY || '';
+const ai = geminiApiKey
   ? new GoogleGenAI({
-      apiKey,
+      apiKey: geminiApiKey,
       httpOptions: {
+        timeout: 12000,
         headers: {
           'User-Agent': 'aistudio-build',
         },
@@ -718,6 +1100,267 @@ const ai = apiKey
     })
   : null;
 
+async function callGeminiWithFallback(
+  contents: any,
+  systemInstruction?: string,
+  jsonMode = false
+): Promise<string | null> {
+  if (!ai) return null;
+  const models = [
+    ...(process.env.GEMINI_MODEL ? [process.env.GEMINI_MODEL] : []),
+    'gemini-3-flash-preview',
+    'gemini-3.1-flash-lite-preview',
+    'gemini-flash-latest',
+  ];
+  for (const model of models) {
+    try {
+      const config: any = {};
+      if (systemInstruction) config.systemInstruction = systemInstruction;
+      if (jsonMode) config.responseMimeType = 'application/json';
+      const response = await Promise.race([
+        ai.models.generateContent({
+          model,
+          contents,
+          config: Object.keys(config).length > 0 ? config : undefined,
+        }),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`Gemini timeout (${model})`)), 12000)),
+      ]);
+      const text = (response.text || '').trim();
+      if (text) return text;
+    } catch (err: any) {
+      const msg = err?.message || String(err);
+      console.warn(`Gemini model ${model} failed: ${msg.slice(0, 180)}`);
+    }
+  }
+  return null;
+}
+
+async function callGroqChat(
+  messages: Array<{ role: 'system' | 'user'; content: any }>,
+  hasImage: boolean
+): Promise<string | null> {
+  if (!groqApiKey) return null;
+
+  const candidateModels = hasImage
+    ? [
+        process.env.GROQ_VISION_MODEL || 'qwen/qwen3.8-27b',
+        'meta-llama/llama-4-scout-17b-16e-instruct',
+      ]
+    : [
+        process.env.GROQ_TEXT_MODEL || 'llama-3.3-70b-versatile',
+        'qwen/qwen3.8-27b',
+      ];
+
+  for (const model of candidateModels) {
+    try {
+      const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${groqApiKey}`,
+        },
+        signal: AbortSignal.timeout(15000),
+        body: JSON.stringify({
+          model,
+          messages,
+          temperature: 0.2,
+          max_tokens: 2048,
+        }),
+      });
+
+      if (!response.ok) {
+        const errText = await response.text().catch(() => '');
+        console.warn(`Groq model ${model} returned ${response.status}: ${errText.slice(0, 200)}`);
+        continue;
+      }
+
+      const data: any = await response.json();
+      const content = data?.choices?.[0]?.message?.content;
+      if (typeof content === 'string' && content.trim()) {
+        return content.trim();
+      }
+    } catch (err) {
+      console.warn(`Groq request failed for ${model}:`, err);
+    }
+  }
+
+  return null;
+}
+
+function normalizeScannedMenuArray(rawText: string): ScannedMenuDraft[] {
+  // Strip optional markdown code fences or <think> tags
+  const cleaned = rawText
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .trim()
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/```$/i, '')
+    .trim();
+
+  const arrayMatch = cleaned.match(/\[[\s\S]*\]/);
+  const jsonSlice = arrayMatch ? arrayMatch[0] : cleaned;
+  const parsed = JSON.parse(jsonSlice);
+  if (!Array.isArray(parsed)) return [];
+
+  return parsed
+    .slice(0, 40)
+    .map((item: any) => {
+      const cat: CategoryId = ['starters', 'mains', 'breads', 'beverages', 'desserts'].includes(item.category)
+        ? item.category
+        : inferCategoryFromName(String(item.name || ''));
+      const rawPrice = String(item.priceRupees ?? item.price ?? '').replace(/[^\d.]/g, '');
+      const parsedPrice = parseFloat(rawPrice);
+      return {
+        name: sanitizeText(String(item.name || ''), 60),
+        category: cat,
+        priceRupees: Math.max(10, Math.min(50000, Math.round(Number.isFinite(parsedPrice) && parsedPrice > 0 ? parsedPrice : 180))),
+        description: sanitizeText(String(item.description || 'Freshly prepared to order.'), 200),
+        isVeg: item.isVeg !== false,
+        spicyLevel: [0, 1, 2, 3].includes(Number(item.spicyLevel)) ? (Number(item.spicyLevel) as 0 | 1 | 2 | 3) : 1,
+        image: DEFAULT_CATEGORY_IMAGES[cat],
+      };
+    })
+    .filter(d => d.name.length >= 2);
+}
+
+function inferCategoryFromName(text: string): CategoryId {
+  const t = text.toLowerCase();
+  if (/chai|tea|coffee|lassi|shake|juice|soda|mojito|lime|water|drink|cola/.test(t)) return 'beverages';
+  if (/naan|roti|paratha|kulcha|rice|biryani|pulao|chapati|bread/.test(t)) return 'breads';
+  if (/jamun|rasmalai|ice cream|kulfi|halwa|cake|brownie|dessert|sweet|kheer/.test(t)) return 'desserts';
+  if (/tikka|roll|chaat|pakora|samosa|soup|salad|kebab|starter|crispy|manchurian/.test(t)) return 'starters';
+  return 'mains';
+}
+
+function parseMenuTextDeterministic(rawText: string): ScannedMenuDraft[] {
+  const lines = rawText
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(l => l.length >= 3);
+
+  const drafts: ScannedMenuDraft[] = [];
+  for (const line of lines.slice(0, 40)) {
+    // Match patterns like "Paneer Tikka - ₹240", "Butter Naan 50", "Dal Tadka : Rs. 190"
+    const match = line.match(/^([A-Za-z0-9\s&()'\/,-]{2,55}?)\s*(?:[-–:|]\s*|\s+)(?:₹|rs\.?|inr)?\s*(\d{2,5})(?:\.\d{1,2})?(?:\s*\/-)?$/i);
+    if (match) {
+      const name = sanitizeText(match[1], 60);
+      const priceRupees = parseInt(match[2], 10);
+      if (name.length >= 2 && priceRupees >= 10 && priceRupees <= 50000) {
+        const category = inferCategoryFromName(name);
+        const isNonVeg = /\b(chicken|mutton|fish|prawn|egg|lamb|meat|keema|beef|pork)\b/i.test(name);
+        drafts.push({
+          name,
+          category,
+          priceRupees,
+          description: `Freshly prepared ${name}.`,
+          isVeg: !isNonVeg,
+          spicyLevel: /\b(spicy|mirch|chili|chilli|vindaloo|kolhapuri)\b/i.test(name) ? 2 : 1,
+          image: DEFAULT_CATEGORY_IMAGES[category],
+        });
+      }
+    }
+  }
+  return drafts;
+}
+
+app.post('/api/admin/scan-menu', requireStaffAuth(['manager']), async (req: Request, res: Response) => {
+  const { imageDataUrl, menuText } = req.body;
+  const cleanText = typeof menuText === 'string' ? menuText.trim().slice(0, 8000) : '';
+  const hasImage = typeof imageDataUrl === 'string' && imageDataUrl.startsWith('data:image/');
+
+  // Fast path: if text-only menu lines match standard "Dish - Price" format, parse instantly
+  if (!hasImage && cleanText) {
+    const quickParsed = parseMenuTextDeterministic(cleanText);
+    if (quickParsed.length > 0) {
+      return res.json({ items: quickParsed, source: 'text_parser' });
+    }
+  }
+
+  const extractionInstruction = `Extract all food & beverage menu items from this restaurant menu${cleanText ? ` text:\n${cleanText}` : ' image'}.
+Return ONLY a valid JSON array of objects, with no markdown code fences or extra prose.
+Each object must have:
+- "name": string (dish name, max 50 chars)
+- "category": one of "starters", "mains", "breads", "beverages", "desserts"
+- "priceRupees": integer (price in INR, e.g. 240; estimate sensible INR price if missing)
+- "description": short 1-sentence appetizing description
+- "isVeg": boolean (true if vegetarian, false if meat/chicken/fish/egg)
+- "spicyLevel": integer 0, 1, 2, or 3`;
+
+  // 1. Priority 1: Gemini AI (tries gemini-2.5-flash, gemini-3.8-flash, gemini-2.5-flash-lite)
+  if (ai && (hasImage || cleanText)) {
+    try {
+      const parts: any[] = [];
+      if (hasImage) {
+        const match = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+        if (match) {
+          parts.push({
+            inlineData: {
+              mimeType: match[1],
+              data: match[2],
+            },
+          });
+        }
+      }
+      parts.push({ text: extractionInstruction });
+
+      const geminiRaw = await callGeminiWithFallback([{ role: 'user', parts }], undefined, true);
+      if (geminiRaw) {
+        const normalized = normalizeScannedMenuArray(geminiRaw);
+        if (normalized.length > 0) {
+          return res.json({ items: normalized, source: 'gemini_vision' });
+        }
+      }
+    } catch (err) {
+      console.warn('Gemini menu scan failed or hit quota, trying Groq fallback:', err);
+    }
+  }
+
+  // 2. Priority 2: Groq API fallback (when Gemini limit is over or key not set)
+  if (groqApiKey && (hasImage || cleanText)) {
+    try {
+      const userContent: any = hasImage
+        ? [
+            { type: 'text', text: extractionInstruction },
+            { type: 'image_url', image_url: { url: imageDataUrl } },
+          ]
+        : extractionInstruction;
+
+      const groqRaw = await callGroqChat(
+        [
+          { role: 'system', content: 'You extract structured JSON menu arrays accurately.' },
+          { role: 'user', content: userContent },
+        ],
+        hasImage
+      );
+
+      if (groqRaw) {
+        const normalized = normalizeScannedMenuArray(groqRaw);
+        if (normalized.length > 0) {
+          return res.json({ items: normalized, source: 'groq_vision' });
+        }
+      }
+    } catch (err) {
+      console.warn('Groq menu scan failed, falling back to text parser:', err);
+    }
+  }
+
+  // 3. Priority 3: Deterministic text parser fallback
+  if (cleanText) {
+    const parsedFromText = parseMenuTextDeterministic(cleanText);
+    if (parsedFromText.length > 0) {
+      return res.json({ items: parsedFromText, source: 'text_parser' });
+    }
+  }
+
+  const hasAnyAiKey = Boolean(ai || groqApiKey);
+  return res.status(hasAnyAiKey && hasImage ? 503 : 400).json({
+    error: hasAnyAiKey
+      ? 'AI Vision is temporarily busy or could not read that image. Try again in a moment, add GROQ_API_KEY in .env for backup OCR, or paste menu lines below.'
+      : 'Image OCR requires GEMINI_API_KEY or GROQ_API_KEY in server .env. You can still paste menu lines (e.g. "Paneer Tikka - 240") to auto-parse instantly.',
+  });
+});
+
+// Staff-Only Network / QR Config
 function getLocalNetworkIp(): string {
   try {
     const interfaces = os.networkInterfaces();
@@ -731,36 +1374,29 @@ function getLocalNetworkIp(): string {
   } catch {
     // fallback
   }
-  return '10.70.11.66';
+  return 'localhost';
 }
 
-app.get('/api/config', (_req: Request, res: Response) => {
+app.get('/api/config', requireStaffAuth(['manager', 'waiter', 'cashier', 'kitchen']), (req: Request, res: Response) => {
   const localIp = getLocalNetworkIp();
   const localNetworkUrl = `http://${localIp}:${PORT}`;
-  const cloudflareTunnelUrl = 'https://makeup-attacked-nam-reaching.trycloudflare.com';
   const renderExternalUrl = process.env.RENDER_EXTERNAL_URL || '';
   const envUrl = process.env.APP_URL || '';
-
-  const activeSharedUrl = envUrl || renderExternalUrl || cloudflareTunnelUrl || localNetworkUrl;
+  const originHeader = `${req.protocol}://${req.get('host')}`;
+  const activeSharedUrl = envUrl || renderExternalUrl || originHeader || localNetworkUrl;
 
   res.json({
-    localIp,
     localNetworkUrl,
-    cloudflareTunnelUrl,
-    renderExternalUrl,
-    sharedAppUrl: activeSharedUrl, // automatically uses Render's public URL when deployed!
+    sharedAppUrl: activeSharedUrl,
     devAppUrl: `http://localhost:${PORT}`,
-    appUrl: activeSharedUrl,
-    cloudRunUrl: 'https://ais-pre-zirct7v3nllzqjddom3tte-11779746428.asia-southeast1.run.app',
-    googlePlaceReviewUrl: 'https://search.google.com/local/writereview?placeid=ChIJrTLr-GyuEmsRBfy61i59si0',
   });
 });
 
-// Simple sliding window rate-limiter for AI endpoint
+// AI Review Assistant
 const aiRequestLogs: Record<string, number[]> = {};
 function isRateLimited(ip: string): boolean {
   const now = Date.now();
-  const windowMs = 5 * 60 * 1000; // 5 minutes
+  const windowMs = 5 * 60 * 1000;
   const maxRequests = 10;
   const timestamps = (aiRequestLogs[ip] || []).filter(t => now - t < windowMs);
   if (timestamps.length >= maxRequests) return true;
@@ -773,7 +1409,7 @@ app.post('/api/ai/review-assistant', async (req: Request, res: Response) => {
   const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
   if (isRateLimited(clientIp)) {
     return res.status(429).json({
-      reviewText: 'Service busy: you have requested multiple AI drafts recently. Please write your review or try again shortly.',
+      reviewText: 'Service busy: please write your review directly or try again shortly.',
       source: 'rate_limit_fallback',
     });
   }
@@ -781,77 +1417,62 @@ app.post('/api/ai/review-assistant', async (req: Request, res: Response) => {
   try {
     const { mode, roughNotes, orderedDishes, rating, style, guestName } = req.body;
 
-    if (!ai) {
-      const dishesStr = orderedDishes && orderedDishes.length > 0 ? orderedDishes.join(' and ') : 'the dishes';
-      let fallbackText = '';
-      if (mode === 'enhance' && roughNotes) {
-        fallbackText = `We had a wonderful dining experience here! ${roughNotes.trim()} In particular, ${dishesStr} stood out with authentic, fresh flavors and great spice balance. The waiter checked on our table promptly and made us feel right at home. Definitely coming back!`;
-      } else {
-        fallbackText = `Had a fantastic meal at Saffron & Spice! We ordered ${dishesStr}, and every dish arrived steaming hot and full of aroma. The service was courteous and quick from table verification to serving. Highly recommended for family dinners!`;
+    const styleInstructions =
+      {
+        foodie: 'rich culinary descriptions, focusing on aroma, textures, spice levels, and cooking technique',
+        warm: 'warm, natural, friendly, conversational tone like a personal recommendation to a close friend',
+        crisp: 'concise, punchy, clear, highlighting speed of service, food taste, and overall value',
+        family: 'wholesome, welcoming, highlighting a relaxed atmosphere, polite staff, and shared dishes',
+      }[style as string] || 'warm, natural, conversational, and genuinely human';
+
+    const prompt =
+      mode === 'enhance'
+        ? `Transform these rough restaurant notes into a warm, natural 2-4 sentence first-person review:\nNotes: "${sanitizeText(roughNotes, 300)}"\nDishes: ${(orderedDishes || []).join(', ')}\nRating: ${rating || 5}/5\nTone: ${styleInstructions}\nOutput ONLY the review text.`
+        : `Write a natural, genuine 2-4 sentence dining review for ${RESTAURANT_INFO.name}.\nGuest: ${sanitizeText(guestName || 'A diner', 40)}\nDishes: ${(orderedDishes || []).join(', ')}\nRating: ${rating || 5}/5\nTone: ${styleInstructions}\nOutput ONLY the review text.`;
+
+    // 1. Try Gemini first (with multi-model fallback)
+    if (ai) {
+      const text = await callGeminiWithFallback(
+        prompt,
+        'You write authentic, natural restaurant guest reviews without clichés.'
+      );
+      if (text) {
+        return res.json({ reviewText: text, source: 'gemini' });
       }
-      return res.json({
-        reviewText: fallbackText,
-        source: 'template_fallback',
-      });
     }
 
-    const styleInstructions = {
-      foodie: 'rich culinary descriptions, focusing on aroma, textures, spice levels, and cooking technique',
-      warm: 'warm, natural, friendly, conversational tone like a personal recommendation to a close friend',
-      crisp: 'concise, punchy, clear, highlighting speed of service, food taste, and overall value',
-      family: 'wholesome, welcoming, highlighting a relaxed atmosphere, polite staff, and shared dishes',
-    }[style as string] || 'warm, natural, conversational, and genuinely human';
-
-    let prompt = '';
-    if (mode === 'enhance') {
-      prompt = `You are a helpful AI dining assistant for a restaurant guest who wants to write a natural, authentic review.
-The customer has written these rough notes: "${roughNotes || ''}"
-The dishes they ordered were: ${orderedDishes && orderedDishes.length > 0 ? orderedDishes.join(', ') : 'Paneer Tikka, Dal Tadka'}.
-Their rating: ${rating || 5} out of 5 stars.
-Desired voice style: ${styleInstructions}.
-
-Please transform their rough notes into a warm, natural, humanized restaurant review (about 2 to 4 sentences).
-Strict guidelines:
-- Write in first person ("We ordered...", "I loved...").
-- Keep it sounding 100% human, casual, and authentic.
-- Do NOT use generic AI buzzwords like "culinary journey", "testament to", "tantalizing", or "symphony of flavors".
-- Mention 1 or 2 specific dishes naturally.
-- Output ONLY the review text itself, with no quotation marks, no preamble, and no headers.`;
-    } else {
-      prompt = `You are an AI assistant helping a restaurant customer draft a genuine, humanized dining review.
-Customer name: ${guestName || 'A diner'}.
-Dishes enjoyed: ${orderedDishes && orderedDishes.length > 0 ? orderedDishes.join(', ') : 'Paneer Tikka and Dal Tadka'}.
-Rating: ${rating || 5} out of 5 stars.
-Desired voice style: ${styleInstructions}.
-
-Draft a warm, spontaneous, realistic review (2 to 4 sentences) reflecting their dining experience at Saffron & Spice Bistro.
-Strict guidelines:
-- Must read like a real human customer posting on Google Maps or Zomato.
-- Mention the food warmth/taste and the friendly waiter confirmation.
-- Avoid robotic or over-the-top AI clichés.
-- Output ONLY the review text with no quotes, no markdown headers, and no conversational intro.`;
+    // 2. Fallback to Groq if Gemini is unavailable or rate-limited
+    if (groqApiKey) {
+      const groqText = await callGroqChat(
+        [
+          { role: 'system', content: 'You write authentic, natural restaurant guest reviews without clichés.' },
+          { role: 'user', content: prompt },
+        ],
+        false
+      );
+      if (groqText) {
+        return res.json({
+          reviewText: groqText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim(),
+          source: 'groq',
+        });
+      }
     }
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.8-flash',
-      contents: prompt,
-      config: {
-        systemInstruction:
-          'You write authentic, natural, humanized restaurant customer reviews with genuine phrasing and relatable dining details.',
-      },
-    });
-
-    const generatedText = (response.text || '').trim();
-
+    // 3. Template fallback
+    const dishesStr = orderedDishes && orderedDishes.length > 0 ? orderedDishes.join(' and ') : 'the dishes';
+    const fallbackText =
+      mode === 'enhance' && roughNotes
+        ? `We had a wonderful dining experience here! ${String(roughNotes).trim()} In particular, ${dishesStr} stood out with fresh flavors and great balance.`
+        : `Had a great meal at ${RESTAURANT_INFO.name}! We ordered ${dishesStr}, and everything arrived hot and freshly prepared. Attentive tableside service too.`;
     return res.json({
-      reviewText: generatedText,
-      source: 'gemini_3.8_flash',
+      reviewText: fallbackText,
+      source: 'template_fallback',
     });
-  } catch (error: any) {
-    console.error('Gemini review generation error:', error);
+  } catch (error) {
+    console.error('Review generation error:', error);
     const dishesStr = req.body.orderedDishes?.join(' & ') || 'the food';
     return res.json({
-      reviewText: `Thoroughly enjoyed our visit to Saffron & Spice. ${dishesStr} was freshly prepared and delicious, and the staff verified our table request promptly. Great dining spot!`,
+      reviewText: `Thoroughly enjoyed our meal at ${RESTAURANT_INFO.name}. ${dishesStr} was freshly prepared and delicious, and the service was prompt.`,
       source: 'fallback_error_recovery',
     });
   }
